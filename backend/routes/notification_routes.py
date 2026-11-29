@@ -459,6 +459,7 @@ def get_notifications():
                 "is_read": bool(r["is_read"]),
                 "link": r.get("link"),
                 "related_id": r.get("related_id"),
+                "unique_key": r.get("unique_key"),
                 "created_at": c_date.strftime("%Y-%m-%d %H:%M:%S") if isinstance(c_date, (datetime, date)) else str(c_date)
             })
 
