@@ -8708,3 +8708,513 @@
 
 
 
+
+/* =====================================================
+   FARM WEATHER SUMMARY & RISK ADVISORY (UPGRADE 10 PART 1)
+   ===================================================== */
+
+.farm-weather-dashboard-section {
+    background: linear-gradient(135deg, #ffffff 0%, #f0f9ff 100%);
+    border: 1px solid #bae6fd;
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 4px 16px rgba(2, 132, 199, 0.08);
+}
+
+.weather-dash-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 18px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid #e0f2fe;
+}
+
+.weather-dash-badge {
+    display: inline-block;
+    background: #e0f2fe;
+    color: #0369a1;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 6px;
+}
+
+.weather-dash-title-wrap h3 {
+    margin: 0 0 6px;
+    font-size: 1.2rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.weather-dash-meta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 0.84rem;
+    color: #475569;
+}
+
+.weather-dash-controls {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+
+.weather-farm-select {
+    padding: 8px 12px;
+    border-radius: 10px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    font-size: 0.88rem;
+    font-weight: 600;
+    color: #1e293b;
+    min-width: 210px;
+    cursor: pointer;
+}
+
+.btn-weather-refresh {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 14px;
+    border-radius: 10px;
+    border: 1px solid #bae6fd;
+    background: #ffffff;
+    color: #0369a1;
+    font-size: 0.86rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-weather-refresh:hover {
+    background: #e0f2fe;
+}
+
+.btn-weather-full {
+    display: inline-flex;
+    align-items: center;
+    padding: 8px 14px;
+    border-radius: 10px;
+    background: #0284c7;
+    color: #ffffff;
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+    transition: background 0.2s ease;
+}
+
+.btn-weather-full:hover {
+    background: #0369a1;
+}
+
+.farm-weather-grid {
+    display: grid;
+    grid-template-columns: 1.05fr 1.45fr;
+    gap: 18px;
+    margin-bottom: 18px;
+}
+
+.weather-current-panel {
+    background: linear-gradient(135deg, #0c4a6e 0%, #0369a1 100%);
+    color: #ffffff;
+    border-radius: 14px;
+    padding: 18px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+}
+
+.wc-hero {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+}
+
+.wc-icon-wrap {
+    width: 64px;
+    height: 64px;
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.wc-temp {
+    font-size: 2.2rem;
+    font-weight: 800;
+    line-height: 1.1;
+}
+
+.wc-condition {
+    font-size: 0.98rem;
+    font-weight: 600;
+    margin-top: 2px;
+}
+
+.wc-feels {
+    font-size: 0.8rem;
+    opacity: 0.85;
+    margin-top: 2px;
+}
+
+.wc-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+}
+
+.wc-metric-pill {
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.wc-metric-pill small {
+    display: block;
+    font-size: 0.72rem;
+    opacity: 0.85;
+}
+
+.wc-metric-pill strong {
+    font-size: 0.88rem;
+    font-weight: 700;
+}
+
+.weather-forecast-panel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.wf-panel-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+    font-weight: 700;
+    font-size: 0.94rem;
+    color: #0f172a;
+}
+
+.wf-source-badge {
+    font-size: 0.72rem;
+    background: #f1f5f9;
+    color: #475569;
+    padding: 2px 8px;
+    border-radius: 999px;
+}
+
+.weather-forecast-strip {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(92px, 1fr));
+    gap: 10px;
+}
+
+.dash-forecast-item {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 8px;
+    text-align: center;
+    transition: transform 0.15s ease;
+}
+
+.dash-forecast-item:hover {
+    transform: translateY(-2px);
+    border-color: #bae6fd;
+}
+
+.df-day {
+    font-weight: 700;
+    font-size: 0.85rem;
+    color: #0f172a;
+}
+
+.df-date {
+    font-size: 0.72rem;
+    color: #64748b;
+    margin-bottom: 4px;
+}
+
+.df-temps {
+    font-size: 0.86rem;
+    color: #0f172a;
+    margin-top: 4px;
+}
+
+.df-temps span {
+    color: #64748b;
+    font-size: 0.8rem;
+}
+
+.df-rain {
+    font-size: 0.72rem;
+    color: #0369a1;
+    margin-top: 4px;
+    font-weight: 600;
+}
+
+.weather-risk-panel {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 16px 18px;
+}
+
+.weather-risk-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+}
+
+.risk-header-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.risk-header-title h4 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.risk-level-pill,
+.risk-overall-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.risk-badge-normal {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.risk-badge-low {
+    background: #fef9c3;
+    color: #854d0e;
+}
+
+.risk-badge-moderate {
+    background: #ffedd5;
+    color: #9a3412;
+}
+
+.risk-badge-high {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.weather-risk-disclaimer {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    background: #f8fafc;
+    border-left: 3px solid #0284c7;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 0.82rem;
+    color: #334155;
+    margin-bottom: 12px;
+}
+
+.weather-risk-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+}
+
+.weather-risk-item {
+    border-radius: 10px;
+    padding: 12px 14px;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+}
+
+.weather-risk-item.risk-badge-moderate {
+    background: #fff7ed;
+    border-color: #fed7aa;
+    color: #431407;
+}
+
+.weather-risk-item.risk-badge-high {
+    background: #fef2f2;
+    border-color: #fecaca;
+    color: #450a0a;
+}
+
+.risk-item-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.risk-item-title {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.94rem;
+}
+
+.risk-item-reason,
+.risk-item-advice {
+    font-size: 0.84rem;
+    line-height: 1.45;
+    margin-top: 4px;
+}
+
+.risk-lbl {
+    font-weight: 700;
+    margin-right: 4px;
+}
+
+.weather-risk-normal-box {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 10px;
+    padding: 12px 16px;
+}
+
+.weather-risk-normal-box strong {
+    display: block;
+    color: #166534;
+    font-size: 0.92rem;
+}
+
+.weather-risk-normal-box p {
+    margin: 2px 0 0;
+    color: #15803d;
+    font-size: 0.83rem;
+}
+
+.weather-thresholds-footer {
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed #e2e8f0;
+    font-size: 0.77rem;
+    color: #64748b;
+}
+
+.weather-loading-state,
+.weather-unavailable-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 18px;
+    flex-wrap: wrap;
+}
+
+.weather-unavailable-icon {
+    font-size: 2rem;
+}
+
+.weather-unavailable-body {
+    flex: 1;
+    min-width: 220px;
+}
+
+.weather-unavailable-body h4 {
+    margin: 0 0 4px;
+    color: #0f172a;
+    font-size: 1rem;
+}
+
+.weather-unavailable-body p {
+    margin: 0;
+    color: #475569;
+    font-size: 0.86rem;
+}
+
+.weather-honest-note {
+    margin-top: 6px !important;
+    font-size: 0.78rem !important;
+    color: #64748b !important;
+}
+
+.btn-weather-retry,
+.btn-weather-action-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 16px;
+    border-radius: 8px;
+    background: #0284c7;
+    color: #ffffff;
+    border: none;
+    font-size: 0.86rem;
+    font-weight: 600;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    border: 0;
+}
+
+@media (max-width: 900px) {
+    .farm-weather-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 600px) {
+    .farm-weather-dashboard-section {
+        padding: 16px;
+    }
+    .weather-dash-controls {
+        width: 100%;
+    }
+    .weather-farm-select-wrap,
+    .weather-farm-select {
+        width: 100%;
+    }
+    .wc-metrics-grid {
+        grid-template-columns: 1fr;
+    }
+    .weather-risk-list {
+        grid-template-columns: 1fr;
+    }
+}

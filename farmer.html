@@ -105,6 +105,46 @@
 
 
         <!-- =================================================
+             FARM WEATHER SUMMARY & RISK ADVISORY (FEATURE UPGRADE 10 PART 1)
+        ================================================== -->
+
+        <section class="farm-weather-dashboard-section" id="farmWeatherDashboardSection">
+            <div class="weather-dash-header">
+                <div class="weather-dash-title-wrap">
+                    <span class="weather-dash-badge" data-i18n="badge_farm_weather">🌦️ LIVE FARM WEATHER</span>
+                    <h3 data-i18n="farm_weather_title">Farm Weather Summary &amp; Risk Advisory</h3>
+                    <div class="weather-dash-meta">
+                        <span id="weatherDashLocationLabel" class="weather-meta-loc"></span>
+                        <span id="weatherDashLastUpdated" class="weather-meta-updated"></span>
+                    </div>
+                </div>
+                <div class="weather-dash-controls">
+                    <div class="weather-farm-select-wrap">
+                        <label for="weatherFarmSelect" class="sr-only" data-i18n="lbl_select_farm_weather">Select Farm</label>
+                        <select id="weatherFarmSelect" class="weather-farm-select" aria-label="Select registered farm for weather">
+                            <option value="" data-i18n="loading_farms">Loading farms...</option>
+                        </select>
+                    </div>
+                    <button type="button" class="btn-weather-refresh" id="btnRefreshFarmWeather" title="Refresh Farm Weather" aria-label="Refresh Farm Weather">
+                        🔄 <span data-i18n="btn_refresh_weather">Refresh</span>
+                    </button>
+                    <a href="weather.html" class="btn-weather-full" data-i18n="link_full_weather">
+                        Full Forecast →
+                    </a>
+                </div>
+            </div>
+
+            <!-- Dynamic Content Body rendered by js/weather_advisory.js -->
+            <div id="farmWeatherContent" class="farm-weather-content">
+                <div class="weather-loading-state">
+                    <span class="weather-spinner">⏳</span>
+                    <p data-i18n="loading_farm_weather">Fetching live weather &amp; forecast for your farm...</p>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- =================================================
              UPCOMING CROP PLANS (FEATURE UPGRADE 9)
         ================================================== -->
 
@@ -4566,6 +4606,7 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
     <script src="js/inventory.js"></script>
     <script src="js/reports.js"></script>
     <script src="js/crop_planning.js"></script>
+    <script src="js/weather_advisory.js"></script>
     <script src="js/mobile-nav.js"></script>
     <script src="js/scroll-reveal.js"></script>
 
