@@ -200,7 +200,21 @@ async function runTests() {
 
     console.log('Navigating to http://127.0.0.1:5000/farmer.html...');
     await client.send('Page.navigate', { url: 'http://127.0.0.1:5000/farmer.html' });
-    await sleep(3500);
+
+    // Wait up to 15s for Farm Weather Summary to finish loading
+    let loadedReady = false;
+    for (let w = 0; w < 30; w++) {
+      await sleep(500);
+      loadedReady = await client.evaluate(`
+        !!(document.querySelector('#farmWeatherContent .wc-temp') || document.querySelector('#farmWeatherContent .weather-unavailable-card'))
+      `);
+      if (loadedReady) break;
+    }
+
+    if (!loadedReady) {
+      const debugHtml = await client.evaluate(`document.getElementById('farmWeatherContent')?.innerText || 'NO ELEMENT'`);
+      console.log('Weather did not finish loading in time. Current text:', debugHtml);
+    }
 
     // 1. Verify live farm weather summary loaded
     const state1 = await client.evaluate(`
