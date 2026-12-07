@@ -260,6 +260,16 @@ function updateWeather(data) {
     document.querySelector(".current-main p").textContent =
         data.current.condition.text;
 
+    const lastUpdatedEl = document.getElementById("weatherLastUpdated");
+    if (lastUpdatedEl) {
+        if (data.current && data.current.last_updated) {
+            lastUpdatedEl.textContent = t("weather_last_updated_lbl", "Last updated") + ": " + data.current.last_updated;
+            lastUpdatedEl.style.display = "block";
+        } else {
+            lastUpdatedEl.style.display = "none";
+        }
+    }
+
 
     // ========================================
     // EXACT WEATHERAPI CURRENT ICON
