@@ -383,7 +383,7 @@ class Phase13SecurityAuditTests(unittest.TestCase):
         payload = {
             "value": 35.0,
             "sensor_type": "soil_moisture",
-            "timestamp": "2026-11-01T10:00:00Z"
+            "timestamp": (datetime.now(timezone.utc) - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
         }
 
         # First submission

@@ -90,6 +90,7 @@
         registeredFarms = data.farms || [];
         renderFarms();
         updateFarmDropdowns();
+        window.dispatchEvent(new CustomEvent("farmsUpdated", { detail: { farms: registeredFarms } }));
     }
 
     function renderFarms() {

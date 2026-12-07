@@ -289,7 +289,9 @@ class MockSmartNotifConnection:
 
 class SmartNotificationsUpgradeTestCase(unittest.TestCase):
     def setUp(self):
-        os.environ["WEATHER_API_KEY"] = "mock-key-for-test"
+        self._weather_env_patch = patch.dict(os.environ, {"WEATHER_API_KEY": "mock-key-for-test"})
+        self._weather_env_patch.start()
+        self.addCleanup(self._weather_env_patch.stop)
         self.client = flask_app.test_client()
         self.farmer1_id = 101
         self.farmer2_id = 202
