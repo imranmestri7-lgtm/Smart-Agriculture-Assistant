@@ -8955,6 +8955,18 @@
     margin-bottom: 4px;
 }
 
+.df-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 38px;
+}
+
+.df-icon img {
+    display: block;
+    margin: 0 auto;
+}
+
 .df-temps {
     font-size: 0.86rem;
     color: #0f172a;
