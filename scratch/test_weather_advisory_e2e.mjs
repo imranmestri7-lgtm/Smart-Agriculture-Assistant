@@ -164,7 +164,7 @@ async function runTests() {
         '--disable-gpu',
         '--no-first-run',
         '--no-default-browser-check',
-        '--user-data-dir=/tmp/chrome_weather_adv_e2e',
+        `--user-data-dir=/tmp/chrome_weather_adv_e2e_${Date.now()}`,
         'about:blank'
       ],
       { stdio: 'ignore' }
@@ -180,6 +180,20 @@ async function runTests() {
     });
 
     const client = new CDPClient(ws);
+    ws.onmessage = (event) => {
+      const msg = JSON.parse(event.data);
+      if (msg.method === 'Runtime.consoleAPICalled') {
+        const txt = (msg.params.args || []).map((a) => a.value || a.description || '').join(' ');
+        if (msg.params.type === 'error') console.log('[BROWSER CONSOLE ERR]', txt);
+      } else if (msg.method === 'Runtime.exceptionThrown') {
+        console.log('[BROWSER EXCEPTION]', JSON.stringify(msg.params.exceptionDetails));
+      } else if (msg.id && client.callbacks.has(msg.id)) {
+        const { resolve, reject } = client.callbacks.get(msg.id);
+        client.callbacks.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message));
+        else resolve(msg.result);
+      }
+    };
     await client.send('Page.enable');
     await client.send('Runtime.enable');
     await client.send('DOM.enable');
