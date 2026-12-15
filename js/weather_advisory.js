@@ -1,6 +1,6 @@
 /**
- * AgriSmart - Feature Upgrade 10, Part 1: Smart Weather Advisory Foundation
- * Dashboard Farm Weather Summary & Basic Weather Risk Controller
+ * AgriSmart - Feature Upgrade 10 (Phase 1 & Phase 2): Smart Weather Advisory Foundation &
+ * Crop-Specific Weather Risk & Recommendations Controller
  */
 
 (function () {
@@ -11,6 +11,7 @@
     let lastAdvisoryPayload = null;
     let selectedFarmId = localStorage.getItem(SELECTED_FARM_STORAGE_KEY) || "";
     let isLoading = false;
+    let cropRiskFilterMode = "all"; // 'all' | 'at_risk'
 
     function getAuthToken() {
         return localStorage.getItem("agriSmartToken") || localStorage.getItem("token");
@@ -53,6 +54,9 @@
 
     function getRiskBadgeInfo(level) {
         const lvl = String(level || "").toLowerCase();
+        if (lvl === "critical") {
+            return { cls: "risk-badge-critical", label: t("weather_risk_critical", "Critical"), icon: "🚨" };
+        }
         if (lvl === "high") {
             return { cls: "risk-badge-high", label: t("weather_risk_high", "High Risk"), icon: "🔴" };
         }
@@ -62,6 +66,9 @@
         if (lvl === "low") {
             return { cls: "risk-badge-low", label: t("weather_risk_low", "Low Risk"), icon: "🟡" };
         }
+        if (lvl === "safe") {
+            return { cls: "risk-badge-safe", label: t("weather_risk_safe", "Safe"), icon: "🟢" };
+        }
         return { cls: "risk-badge-normal", label: t("weather_risk_normal", "Normal"), icon: "🟢" };
     }
 
@@ -69,15 +76,48 @@
         switch (riskType) {
             case "heavy_rainfall": return "🌧️";
             case "high_temperature": return "🌡️";
+            case "low_temperature": return "❄️";
             case "strong_wind": return "💨";
             case "dry_conditions": return "☀️";
             default: return "⚠️";
         }
     }
 
+    function getRiskTypeTitle(riskType, fallbackTitle = "") {
+        const keyMap = {
+            heavy_rainfall: "risk_heavy_rainfall_title",
+            high_temperature: "risk_high_temp_title",
+            low_temperature: "risk_low_temp_title",
+            strong_wind: "risk_strong_wind_title",
+            dry_conditions: "risk_dry_conditions_title",
+        };
+        const k = keyMap[riskType];
+        if (k) return t(k, fallbackTitle || riskType);
+        return fallbackTitle || riskType;
+    }
+
+    function getStageLabel(stageKey, fallbackLabel) {
+        const map = {
+            seedling: "stage_seedling_lbl",
+            vegetative: "stage_vegetative_lbl",
+            flowering: "stage_flowering_lbl",
+            fruiting: "stage_fruiting_lbl",
+            near_harvest: "stage_near_harvest_lbl",
+        };
+        const key = map[stageKey];
+        if (key) {
+            const localized = t(key, "");
+            if (localized && localized !== key) return localized;
+        }
+        return fallbackLabel || stageKey || "";
+    }
+
     function getRiskLocalizedTitle(risk) {
         if (risk && risk.title_key) {
             return t(risk.title_key, risk.title);
+        }
+        if (risk && risk.risk_type) {
+            return getRiskTypeTitle(risk.risk_type, risk.title || risk.risk_type);
         }
         return (risk && risk.title) || "";
     }
@@ -131,10 +171,13 @@
         }
 
         if (updatedLabel) {
+            const cacheBadge = payload && payload.cache_hit
+                ? ` · ⚡ ${t("weather_cached_lbl", "Cached")}`
+                : "";
             if (payload && payload.last_updated) {
-                updatedLabel.textContent = `🕒 ${t("weather_last_updated_lbl", "Last updated")}: ${payload.last_updated}`;
+                updatedLabel.textContent = `🕒 ${t("weather_last_updated_lbl", "Last updated")}: ${payload.last_updated}${cacheBadge}`;
             } else if (payload && payload.fetched_at) {
-                updatedLabel.textContent = `🕒 ${t("weather_checked_at_lbl", "Checked")}: ${payload.fetched_at.slice(0, 16).replace("T", " ")}`;
+                updatedLabel.textContent = `🕒 ${t("weather_checked_at_lbl", "Checked")}: ${payload.fetched_at.slice(0, 16).replace("T", " ")}${cacheBadge}`;
             } else {
                 updatedLabel.textContent = "";
             }
@@ -161,7 +204,7 @@
         let title = t("weather_unavailable_title", "Weather Data Unavailable");
         let desc = (payload && payload.message) || t("weather_unavailable_desc", "Unable to retrieve live weather right now.");
         let actionHtml = `
-            <button type="button" class="btn-weather-retry" onclick="WeatherAdvisory.refresh()">
+            <button type="button" class="btn-weather-retry" onclick="WeatherAdvisory.refresh(true)">
                 🔄 ${escapeHtml(t("btn_retry", "Try Again"))}
             </button>
         `;
@@ -200,6 +243,181 @@
                 <div class="weather-unavailable-actions">
                     ${actionHtml}
                 </div>
+            </div>
+        `;
+    }
+
+    function renderCropRiskSectionHtml(payload) {
+        const cropAnalysis = payload && payload.crop_risk_analysis;
+
+        if (!cropAnalysis || !cropAnalysis.analysis_available) {
+            return `
+                <div class="crop-weather-risks-panel" id="cropWeatherRisksPanel">
+                    <div class="cwr-header">
+                        <div class="cwr-title-wrap">
+                            <span>🌾</span>
+                            <h4>${escapeHtml(t("crop_weather_risk_heading", "Crop-Specific Weather Risks & Precautions"))}</h4>
+                        </div>
+                    </div>
+                    <div class="cwr-empty-state">
+                        <span>⛅</span>
+                        <div>
+                            <strong>${escapeHtml(t("cwr_weather_unavail_title", "Crop Risk Analysis Waiting on Forecast Data"))}</strong>
+                            <p>${escapeHtml(t("cwr_weather_unavail_desc", "Live forecast information is required to evaluate crop-specific weather hazards."))}</p>
+                        </div>
+                    </div>
+                </div>
+            `;
+        }
+
+        const cropsAnalyzed = Array.isArray(cropAnalysis.crops_analyzed) ? cropAnalysis.crops_analyzed : [];
+        const risks = Array.isArray(cropAnalysis.risks) ? cropAnalysis.risks : [];
+        const counts = cropAnalysis.summary_counts || {};
+
+        if (cropAnalysis.reason_code === "NO_CROPS_REGISTERED" || cropsAnalyzed.length === 0) {
+            return `
+                <div class="crop-weather-risks-panel" id="cropWeatherRisksPanel">
+                    <div class="cwr-header">
+                        <div class="cwr-title-wrap">
+                            <span>🌾</span>
+                            <h4>${escapeHtml(t("crop_weather_risk_heading", "Crop-Specific Weather Risks & Precautions"))}</h4>
+                        </div>
+                    </div>
+                    <div class="cwr-empty-state">
+                        <span>🌱</span>
+                        <div style="flex:1;">
+                            <strong>${escapeHtml(t("cwr_no_crops_title", "No Active Crops on This Farm Yet"))}</strong>
+                            <p>${escapeHtml(t("cwr_no_crops_desc", "Register planted crops or create crop plans for this farm to unlock stage-aware weather risk analysis and precautions."))}</p>
+                        </div>
+                        <a href="#farmCropSection" class="btn-weather-action-link">
+                            ➕ ${escapeHtml(t("btn_add_crops_for_risk", "Add Crops"))}
+                        </a>
+                    </div>
+                </div>
+            `;
+        }
+
+        const overallCropBadge = getRiskBadgeInfo(cropAnalysis.overall_level);
+
+        const safeCrops = cropsAnalyzed.filter((c) => c.risk_count === 0);
+        const safeChipsHtml = safeCrops.length > 0
+            ? `
+                <div class="cwr-safe-strip">
+                    <span class="cwr-safe-lbl">✅ ${escapeHtml(t("cwr_safe_crops_lbl", "Within Optimal Range"))}:</span>
+                    ${safeCrops.map((c) => `
+                        <span class="cwr-safe-chip">
+                            ${escapeHtml(c.crop_name)} (${escapeHtml(getStageLabel(c.stage_key, c.growth_stage))})
+                        </span>
+                    `).join("")}
+                </div>
+            `
+            : "";
+
+        const visibleRisks = cropRiskFilterMode === "at_risk"
+            ? risks.filter((r) => ["Moderate", "High", "Critical"].includes(r.risk_level))
+            : risks;
+
+        const cardsHtml = visibleRisks.length > 0
+            ? `
+                <div class="crop-risk-cards-grid">
+                    ${visibleRisks.map((risk, idx) => {
+                        // Find real global index inside cropAnalysis.risks so detail modal matches
+                        const globalIdx = risks.indexOf(risk);
+                        const rBadge = getRiskBadgeInfo(risk.risk_level);
+                        const hIcon = getRiskTypeIcon(risk.risk_type);
+                        const hTitle = getRiskTypeTitle(risk.risk_type, risk.risk_type);
+                        const stageLabel = getStageLabel(risk.stage_key, risk.growth_stage);
+                        const sourceLabel = risk.source === "crop_plan"
+                            ? t("cwr_source_plan", "Crop Plan")
+                            : t("cwr_source_planted", "Planted Crop");
+                        const varietyPart = risk.variety ? ` (${risk.variety})` : "";
+                        const datesParts = [];
+                        if (risk.planting_date) datesParts.push(`${t("lbl_sown_short", "Sown")}: ${risk.planting_date}`);
+                        if (risk.expected_harvest_date) datesParts.push(`${t("lbl_harvest_short", "Harvest")}: ${risk.expected_harvest_date}`);
+                        const datesLine = datesParts.join(" · ");
+                        const irrigAdvice = (risk.recommendations && risk.recommendations.irrigation_timing) || "";
+                        const protAdvice = (risk.recommendations && risk.recommendations.field_protection) || "";
+
+                        return `
+                            <article class="crop-risk-card ${escapeHtml(rBadge.cls)}" data-risk-level="${escapeHtml(risk.risk_level)}">
+                                <div class="crc-top">
+                                    <div class="crc-crop-ident">
+                                        <div class="crc-crop-title">
+                                            <strong>${escapeHtml(risk.crop_name)}${escapeHtml(varietyPart)}</strong>
+                                            <span class="crc-source-tag">${escapeHtml(sourceLabel)}</span>
+                                        </div>
+                                        <div class="crc-stage-meta">
+                                            <span>🌱 ${escapeHtml(stageLabel)}${risk.stage_inferred ? ` <em>(${escapeHtml(t("lbl_estimated", "est."))})</em>` : ""}</span>
+                                            ${datesLine ? `<span>📅 ${escapeHtml(datesLine)}</span>` : ""}
+                                        </div>
+                                    </div>
+                                    <span class="risk-level-pill ${escapeHtml(rBadge.cls)}">${rBadge.icon} ${escapeHtml(rBadge.label)}</span>
+                                </div>
+
+                                <div class="crc-hazard-bar">
+                                    <span>${hIcon} <strong>${escapeHtml(hTitle)}</strong></span>
+                                    <span class="crc-period">🗓️ ${escapeHtml(risk.forecast_period)}</span>
+                                </div>
+
+                                <p class="crc-why">${escapeHtml(risk.why_affected)}</p>
+
+                                <div class="crc-precaution-preview">
+                                    <div><strong>💧 ${escapeHtml(t("lbl_irrig_precaution", "Irrigation:"))}</strong> ${escapeHtml(irrigAdvice)}</div>
+                                    <div><strong>🛡️ ${escapeHtml(t("lbl_prot_precaution", "Protection:"))}</strong> ${escapeHtml(protAdvice)}</div>
+                                </div>
+
+                                <div class="crc-actions">
+                                    <button type="button" class="btn-crop-risk-detail" onclick="WeatherAdvisory.openRiskDetail(${globalIdx})">
+                                        🔍 ${escapeHtml(t("btn_view_risk_details", "View Precautions & Details"))}
+                                    </button>
+                                </div>
+                            </article>
+                        `;
+                    }).join("")}
+                </div>
+            `
+            : `
+                <div class="weather-risk-normal-box">
+                    <span class="normal-check">✅</span>
+                    <div>
+                        <strong>${escapeHtml(t("cwr_all_crops_safe_title", "All Registered Crops Safe Under Forecast Conditions"))}</strong>
+                        <p>${escapeHtml(t("cwr_all_crops_safe_desc", "No Moderate, High, or Critical crop-specific weather stresses were detected for your crops on this farm."))}</p>
+                    </div>
+                </div>
+            `;
+
+        return `
+            <div class="crop-weather-risks-panel" id="cropWeatherRisksPanel">
+                <div class="cwr-header">
+                    <div class="cwr-title-wrap">
+                        <span>🌾</span>
+                        <div>
+                            <h4>${escapeHtml(t("crop_weather_risk_heading", "Crop-Specific Weather Risks & Precautions"))}</h4>
+                            <small class="cwr-sub">${escapeHtml(t("cwr_analyzed_prefix", "Analyzed crops"))}: <strong>${cropsAnalyzed.length}</strong> · ${escapeHtml(t("cwr_critical_lbl", "Critical"))}: ${counts.Critical || 0} · ${escapeHtml(t("cwr_high_lbl", "High"))}: ${counts.High || 0} · ${escapeHtml(t("cwr_moderate_lbl", "Moderate"))}: ${counts.Moderate || 0}</small>
+                        </div>
+                    </div>
+                    <div class="cwr-header-right">
+                        <div class="cwr-filter-pills">
+                            <button type="button" class="cwr-filter-btn ${cropRiskFilterMode === "all" ? "active" : ""}" onclick="WeatherAdvisory.setFilterMode('all')">
+                                ${escapeHtml(t("cwr_filter_all", "All Risks"))} (${risks.length})
+                            </button>
+                            <button type="button" class="cwr-filter-btn ${cropRiskFilterMode === "at_risk" ? "active" : ""}" onclick="WeatherAdvisory.setFilterMode('at_risk')">
+                                ${escapeHtml(t("cwr_filter_elevated", "Elevated Only"))}
+                            </button>
+                        </div>
+                        <span class="risk-overall-pill ${escapeHtml(overallCropBadge.cls)}">
+                            ${overallCropBadge.icon} ${escapeHtml(overallCropBadge.label)}
+                        </span>
+                    </div>
+                </div>
+
+                <div class="weather-risk-disclaimer">
+                    <span>ℹ️</span>
+                    <span>${escapeHtml(t("cwr_advisory_note", "Crop-stage advisories reflect forecast weather risks & AgriSmart irrigation rules — they do not represent confirmed crop damage or modify irrigation schedules/crop plans automatically."))}</span>
+                </div>
+
+                ${safeChipsHtml}
+                ${cardsHtml}
             </div>
         `;
     }
@@ -293,6 +511,8 @@
             + `${t("thresh_wind", "Wind")} ≥ ${thresholds.wind_moderate_kph ?? 25} km/h | `
             + `${t("thresh_dry", "Dry RH")} ≤ ${thresholds.dry_humidity_max_pct ?? 35}%`;
 
+        const cropRisksSectionHtml = renderCropRiskSectionHtml(payload);
+
         container.innerHTML = `
             <div class="farm-weather-grid">
                 <!-- Left Column: Current Weather & Metrics -->
@@ -367,10 +587,108 @@
                     <span>⚙️ ${escapeHtml(threshSummary)}</span>
                 </div>
             </div>
+
+            <!-- Crop-Specific Weather Risk & Recommendations Panel (Phase 2) -->
+            ${cropRisksSectionHtml}
         `;
     }
 
-    async function loadFarmWeather(farmIdOverride = null) {
+    function openRiskDetail(riskIndex) {
+        const risks = lastAdvisoryPayload && lastAdvisoryPayload.crop_risk_analysis && lastAdvisoryPayload.crop_risk_analysis.risks;
+        if (!Array.isArray(risks) || !risks[riskIndex]) return;
+
+        const risk = risks[riskIndex];
+        const modal = document.getElementById("cropRiskDetailModal");
+        const titleEl = document.getElementById("cropRiskModalTitle");
+        const badgeEl = document.getElementById("cropRiskModalBadge");
+        const bodyEl = document.getElementById("cropRiskModalBody");
+        if (!modal || !bodyEl) return;
+
+        const rBadge = getRiskBadgeInfo(risk.risk_level);
+        const hIcon = getRiskTypeIcon(risk.risk_type);
+        const hTitle = getRiskTypeTitle(risk.risk_type, risk.risk_type);
+        const stageLabel = getStageLabel(risk.stage_key, risk.growth_stage);
+        const recs = risk.recommendations || {};
+
+        if (titleEl) {
+            titleEl.textContent = `${hIcon} ${risk.crop_name} — ${hTitle}`;
+        }
+        if (badgeEl) {
+            badgeEl.className = `risk-level-pill ${rBadge.cls}`;
+            badgeEl.textContent = `${rBadge.icon} ${rBadge.label}`;
+        }
+
+        bodyEl.innerHTML = `
+            <div class="crd-summary-grid">
+                <div class="crd-meta-box">
+                    <small>${escapeHtml(t("crd_lbl_crop", "Crop & Variety"))}</small>
+                    <strong>${escapeHtml(risk.crop_name)}${risk.variety ? ` (${escapeHtml(risk.variety)})` : ""}</strong>
+                </div>
+                <div class="crd-meta-box">
+                    <small>${escapeHtml(t("crd_lbl_stage", "Growth Stage"))}</small>
+                    <strong>🌱 ${escapeHtml(stageLabel)}</strong>
+                </div>
+                <div class="crd-meta-box">
+                    <small>${escapeHtml(t("crd_lbl_period", "Forecast Period"))}</small>
+                    <strong>🗓️ ${escapeHtml(risk.forecast_period)}</strong>
+                </div>
+                <div class="crd-meta-box">
+                    <small>${escapeHtml(t("crd_lbl_metric", "Observed / Forecast Metric"))}</small>
+                    <strong>${escapeHtml(risk.observed_metric || "")}</strong>
+                </div>
+            </div>
+
+            <div class="crd-why-box">
+                <h5>🔍 ${escapeHtml(t("crd_why_heading", "Why This Condition May Affect This Crop"))}</h5>
+                <p>${escapeHtml(risk.why_affected)}</p>
+                ${risk.reference_note ? `<small class="crd-ref-note">📚 ${escapeHtml(risk.reference_note)}</small>` : ""}
+            </div>
+
+            <h5 class="crd-rec-section-title">🌾 ${escapeHtml(t("crd_recs_heading", "Recommended Agricultural Precautions"))}</h5>
+            <div class="risk-detail-rec-grid">
+                <div class="crd-rec-card crd-rec-irrig">
+                    <div class="crd-rec-head">💧 ${escapeHtml(t("crd_pillar_irrigation", "Irrigation Timing"))}</div>
+                    <p>${escapeHtml(recs.irrigation_timing || "")}</p>
+                </div>
+                <div class="crd-rec-card crd-rec-drain">
+                    <div class="crd-rec-head">🌊 ${escapeHtml(t("crd_pillar_drainage", "Drainage & Water Flow"))}</div>
+                    <p>${escapeHtml(recs.drainage || "")}</p>
+                </div>
+                <div class="crd-rec-card crd-rec-mon">
+                    <div class="crd-rec-head">👁️ ${escapeHtml(t("crd_pillar_monitoring", "Crop Monitoring"))}</div>
+                    <p>${escapeHtml(recs.crop_monitoring || "")}</p>
+                </div>
+                <div class="crd-rec-card crd-rec-prot">
+                    <div class="crd-rec-head">🛡️ ${escapeHtml(t("crd_pillar_protection", "Field Protection"))}</div>
+                    <p>${escapeHtml(recs.field_protection || "")}</p>
+                </div>
+            </div>
+
+            <div class="weather-risk-disclaimer" style="margin-top: 14px; margin-bottom: 0;">
+                <span>ℹ️</span>
+                <span>${escapeHtml(t("cwr_advisory_note", "Crop-stage advisories reflect forecast weather risks & AgriSmart irrigation rules — they do not represent confirmed crop damage or modify irrigation schedules/crop plans automatically."))}</span>
+            </div>
+        `;
+
+        modal.classList.add("open");
+        modal.setAttribute("aria-hidden", "false");
+    }
+
+    function closeRiskDetail() {
+        const modal = document.getElementById("cropRiskDetailModal");
+        if (!modal) return;
+        modal.classList.remove("open");
+        modal.setAttribute("aria-hidden", "true");
+    }
+
+    function setFilterMode(mode) {
+        cropRiskFilterMode = mode === "at_risk" ? "at_risk" : "all";
+        if (lastAdvisoryPayload) {
+            renderWeatherAdvisory(lastAdvisoryPayload);
+        }
+    }
+
+    async function loadFarmWeather(farmIdOverride = null, bypassCache = false) {
         const token = getAuthToken();
         if (!token) return;
         if (isLoading) return;
@@ -382,6 +700,9 @@
         const params = new URLSearchParams({ days: "5" });
         if (targetFarmId) {
             params.set("farm_id", String(targetFarmId));
+        }
+        if (bypassCache) {
+            params.set("refresh", "true");
         }
 
         try {
@@ -395,7 +716,7 @@
                 localStorage.removeItem(SELECTED_FARM_STORAGE_KEY);
                 selectedFarmId = "";
                 isLoading = false;
-                return loadFarmWeather("");
+                return loadFarmWeather("", bypassCache);
             }
 
             lastAdvisoryPayload = data;
@@ -424,14 +745,25 @@
                 if (newFarmId) {
                     localStorage.setItem(SELECTED_FARM_STORAGE_KEY, newFarmId);
                 }
-                loadFarmWeather(newFarmId);
+                loadFarmWeather(newFarmId, false);
             });
         }
 
         const refreshBtn = document.getElementById("btnRefreshFarmWeather");
         if (refreshBtn) {
             refreshBtn.addEventListener("click", () => {
-                loadFarmWeather(selectedFarmId);
+                loadFarmWeather(selectedFarmId, true);
+            });
+        }
+
+        const btnCloseModal = document.getElementById("btnCloseCropRiskDetail");
+        const btnDismissModal = document.getElementById("btnDismissCropRiskDetail");
+        const modalBackdrop = document.getElementById("cropRiskDetailModal");
+        if (btnCloseModal) btnCloseModal.addEventListener("click", closeRiskDetail);
+        if (btnDismissModal) btnDismissModal.addEventListener("click", closeRiskDetail);
+        if (modalBackdrop) {
+            modalBackdrop.addEventListener("click", (e) => {
+                if (e.target === modalBackdrop) closeRiskDetail();
             });
         }
 
@@ -444,7 +776,11 @@
         });
 
         window.addEventListener("farmsUpdated", () => {
-            loadFarmWeather(selectedFarmId);
+            loadFarmWeather(selectedFarmId, false);
+        });
+
+        window.addEventListener("cropsUpdated", () => {
+            loadFarmWeather(selectedFarmId, false);
         });
     }
 
@@ -452,7 +788,7 @@
         const section = document.getElementById("farmWeatherDashboardSection");
         if (!section) return;
         bindEvents();
-        loadFarmWeather();
+        loadFarmWeather(null, false);
     }
 
     if (document.readyState === "loading") {
@@ -462,8 +798,11 @@
     }
 
     window.WeatherAdvisory = {
-        refresh: () => loadFarmWeather(selectedFarmId),
+        refresh: (force = true) => loadFarmWeather(selectedFarmId, force),
         loadFarmWeather,
+        openRiskDetail,
+        closeRiskDetail,
+        setFilterMode,
         getLastPayload: () => lastAdvisoryPayload
     };
 })();
