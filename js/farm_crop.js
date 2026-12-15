@@ -433,6 +433,7 @@
             await loadCrops();
             await loadFarms();
             await loadDashboardSummary();
+            window.dispatchEvent(new CustomEvent("cropsUpdated"));
         } else {
             alert((res && res.message) || "Failed to save crop.");
         }
@@ -443,6 +444,7 @@
         if (res && res.status === "success") {
             await loadCrops();
             await loadDashboardSummary();
+            window.dispatchEvent(new CustomEvent("cropsUpdated"));
         } else {
             alert((res && res.message) || "Failed to update growth status.");
         }
@@ -471,6 +473,7 @@
             await loadCrops();
             await loadFarms();
             await loadDashboardSummary();
+            window.dispatchEvent(new CustomEvent("cropsUpdated"));
         } else {
             alert((res && res.message) || "Failed to delete crop.");
         }
