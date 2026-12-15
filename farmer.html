@@ -4592,6 +4592,26 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
             </div>
         </div>
 
+        <!-- 9. CROP-SPECIFIC WEATHER RISK DETAILS MODAL (FEATURE UPGRADE 10 - PHASE 2) -->
+        <div class="farm-modal-backdrop" id="cropRiskDetailModal" aria-hidden="true">
+            <div class="farm-modal-dialog" style="max-width: 680px;">
+                <div class="modal-header">
+                    <div class="crop-risk-modal-head">
+                        <span class="risk-level-pill" id="cropRiskModalBadge">Moderate</span>
+                        <h3 id="cropRiskModalTitle" data-i18n="modal_crop_risk_title">Crop Weather Risk Details</h3>
+                    </div>
+                    <button type="button" class="modal-close-btn" id="btnCloseCropRiskDetail" aria-label="Close modal">✕</button>
+                </div>
+                <div class="modal-body" id="cropRiskModalBody" style="padding: 18px 20px; max-height: 60vh; overflow-y: auto;">
+                    <!-- Populated dynamically by js/weather_advisory.js -->
+                </div>
+                <div class="modal-actions" style="border-top: 1px solid #e2e8f0; padding: 14px 20px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+                    <a href="irrigation.html" class="btn-secondary" style="text-decoration:none;" data-i18n="btn_open_irrigation_advisor">💧 Open Irrigation Advisor →</a>
+                    <button type="button" class="btn-primary modal-close-btn" id="btnDismissCropRiskDetail" data-i18n="btn_close">Close</button>
+                </div>
+            </div>
+        </div>
+
     </main>
 
 
