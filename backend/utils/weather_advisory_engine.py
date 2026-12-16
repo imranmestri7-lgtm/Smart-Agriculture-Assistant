@@ -9,6 +9,8 @@ Provides:
 """
 
 import os
+import threading
+import time
 from datetime import datetime, timezone, timedelta
 import requests
 from dotenv import load_dotenv
@@ -17,6 +19,23 @@ BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.join(BASE_DIR, ".env"))
 
 WEATHER_API_BASE_URL = "https://api.weatherapi.com/v1"
+
+# Thread-safe in-memory WeatherAPI cache to avoid duplicate upstream API calls
+_WEATHER_CACHE_LOCK = threading.Lock()
+_WEATHER_CACHE = {}  # (location_key, days_int) -> {"expires_at": float, "raw_data": dict, "fetched_at": str}
+
+
+def _get_cache_ttl_seconds():
+    try:
+        return max(0, int(os.getenv("WEATHER_CACHE_TTL_SECONDS", "600")))
+    except ValueError:
+        return 600
+
+
+def clear_weather_cache():
+    """Clear cached weather responses (used for manual refresh or isolated tests)."""
+    with _WEATHER_CACHE_LOCK:
+        _WEATHER_CACHE.clear()
 
 # Common Indian agricultural location aliases where WeatherAPI's search index uses legacy spellings
 INDIA_LOCATION_ALIASES = {
@@ -221,9 +240,10 @@ def _location_matches_city_hint(returned_loc, raw_location):
     return False
 
 
-def fetch_weather_for_location(location_query, days=5):
+def fetch_weather_for_location(location_query, days=5, use_cache=True):
     """
-    Fetch real-time weather and multi-day forecast from WeatherAPI.
+    Fetch real-time weather and multi-day forecast from WeatherAPI (reusing short-lived cache
+    to prevent duplicate upstream calls when fresh data is already available).
     Returns a structured dict:
       {
         "ok": bool,
@@ -231,7 +251,8 @@ def fetch_weather_for_location(location_query, days=5):
         "error_code": str | None,
         "message": str | None,
         "raw_data": dict | None,
-        "fetched_at": str (ISO-8601)
+        "fetched_at": str (ISO-8601),
+        "cache_hit": bool
       }
     """
     api_key = get_weather_api_key()
@@ -245,6 +266,7 @@ def fetch_weather_for_location(location_query, days=5):
             "message": "Weather service is not configured on the server.",
             "raw_data": None,
             "fetched_at": now_ist,
+            "cache_hit": False,
         }
 
     candidates = normalize_location_query(location_query)
@@ -256,12 +278,30 @@ def fetch_weather_for_location(location_query, days=5):
             "message": "Location query is required to fetch weather data.",
             "raw_data": None,
             "fetched_at": now_ist,
+            "cache_hit": False,
         }
 
     try:
         days_int = max(1, min(5, int(days)))
     except (TypeError, ValueError):
         days_int = 5
+
+    cache_ttl = _get_cache_ttl_seconds()
+    cache_key = (" ".join(str(location_query).strip().lower().split()), days_int)
+
+    if use_cache and cache_ttl > 0:
+        with _WEATHER_CACHE_LOCK:
+            cached = _WEATHER_CACHE.get(cache_key)
+            if cached and cached["expires_at"] > time.monotonic():
+                return {
+                    "ok": True,
+                    "status_code": 200,
+                    "error_code": None,
+                    "message": None,
+                    "raw_data": cached["raw_data"],
+                    "fetched_at": cached["fetched_at"],
+                    "cache_hit": True,
+                }
 
     url = f"{WEATHER_API_BASE_URL}/forecast.json"
     last_error_status = 502
@@ -299,6 +339,13 @@ def fetch_weather_for_location(location_query, days=5):
                     continue
 
                 if _location_matches_city_hint(data.get("location"), location_query):
+                    if cache_ttl > 0:
+                        with _WEATHER_CACHE_LOCK:
+                            _WEATHER_CACHE[cache_key] = {
+                                "expires_at": time.monotonic() + cache_ttl,
+                                "raw_data": data,
+                                "fetched_at": now_ist,
+                            }
                     return {
                         "ok": True,
                         "status_code": 200,
@@ -306,6 +353,7 @@ def fetch_weather_for_location(location_query, days=5):
                         "message": None,
                         "raw_data": data,
                         "fetched_at": now_ist,
+                        "cache_hit": False,
                     }
                 # Keep as fallback only if no closer candidate succeeds
                 if fallback_mismatched_data is None:
@@ -362,6 +410,13 @@ def fetch_weather_for_location(location_query, days=5):
             last_error_msg = "Received invalid response from weather provider."
 
     if fallback_mismatched_data is not None:
+        if cache_ttl > 0:
+            with _WEATHER_CACHE_LOCK:
+                _WEATHER_CACHE[cache_key] = {
+                    "expires_at": time.monotonic() + cache_ttl,
+                    "raw_data": fallback_mismatched_data,
+                    "fetched_at": now_ist,
+                }
         return {
             "ok": True,
             "status_code": 200,
@@ -369,6 +424,7 @@ def fetch_weather_for_location(location_query, days=5):
             "message": None,
             "raw_data": fallback_mismatched_data,
             "fetched_at": now_ist,
+            "cache_hit": False,
         }
 
     return {
@@ -378,6 +434,7 @@ def fetch_weather_for_location(location_query, days=5):
         "message": last_error_msg,
         "raw_data": None,
         "fetched_at": now_ist,
+        "cache_hit": False,
     }
 
 
