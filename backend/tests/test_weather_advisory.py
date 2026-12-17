@@ -23,6 +23,7 @@ from utils.weather_advisory_engine import (
     format_weather_snapshot,
     assess_weather_risks,
     get_weather_api_key,
+    clear_weather_cache,
 )
 
 
@@ -232,6 +233,12 @@ class TestFarmWeatherAdvisoryAPI(unittest.TestCase):
         cls.token2 = create_access_token(cls.user2_id)
         cls.headers1 = {"Authorization": f"Bearer {cls.token1}"}
         cls.headers2 = {"Authorization": f"Bearer {cls.token2}"}
+
+    def setUp(self):
+        clear_weather_cache()
+
+    def tearDown(self):
+        clear_weather_cache()
 
     def test_01_authentication_required(self):
         """Unauthenticated calls to /api/weather/farm-advisory return 401."""

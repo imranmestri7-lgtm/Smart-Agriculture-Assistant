@@ -12,6 +12,7 @@ from utils.weather_advisory_engine import (
     format_weather_snapshot,
     assess_weather_risks,
 )
+from utils.crop_weather_risk_engine import analyze_farm_crops_weather
 
 weather_bp = Blueprint("weather", __name__, url_prefix="/api/weather")
 
@@ -179,13 +180,85 @@ def get_advisory_thresholds():
     }), 200
 
 
+def _load_farm_crops_and_plans(cursor, user_id, farm_id, farm_name="", crop_id_filter=None):
+    """Load farmer's active registered crops and active/planned crop plans for a specific farm."""
+    items = []
+
+    if crop_id_filter is not None:
+        cursor.execute("""
+            SELECT id, farm_id, crop_name, variety, planting_date, expected_harvest_date, growth_status
+            FROM crops
+            WHERE user_id = %s AND id = %s
+        """, (user_id, crop_id_filter))
+        row = cursor.fetchone()
+        if not row:
+            return None  # Indicates requested crop_id not found or unauthorized
+        if farm_id is not None and row.get("farm_id") != farm_id:
+            return []
+        items.append({
+            "id": row["id"],
+            "source": "crop",
+            "farm_id": row.get("farm_id"),
+            "farm_name": farm_name,
+            "crop_name": row.get("crop_name") or "",
+            "variety": row.get("variety") or "",
+            "planting_date": row.get("planting_date"),
+            "expected_harvest_date": row.get("expected_harvest_date"),
+            "growth_status": row.get("growth_status") or "",
+        })
+        return items
+
+    # 1. Active registered crops on this farm (exclude already Harvested)
+    cursor.execute("""
+        SELECT id, farm_id, crop_name, variety, planting_date, expected_harvest_date, growth_status
+        FROM crops
+        WHERE user_id = %s AND farm_id = %s AND COALESCE(growth_status, '') != 'Harvested'
+        ORDER BY planting_date DESC, id DESC
+    """, (user_id, farm_id))
+    for r in cursor.fetchall() or []:
+        items.append({
+            "id": r["id"],
+            "source": "crop",
+            "farm_id": r.get("farm_id"),
+            "farm_name": farm_name,
+            "crop_name": r.get("crop_name") or "",
+            "variety": r.get("variety") or "",
+            "planting_date": r.get("planting_date"),
+            "expected_harvest_date": r.get("expected_harvest_date"),
+            "growth_status": r.get("growth_status") or "",
+        })
+
+    # 2. Active / Planned crop plans on this farm
+    cursor.execute("""
+        SELECT id, farm_id, crop_name, variety, planned_sowing_date, expected_harvest_date, status
+        FROM crop_plans
+        WHERE user_id = %s AND farm_id = %s AND status IN ('Planned', 'In Progress')
+        ORDER BY planned_sowing_date ASC, id DESC
+    """, (user_id, farm_id))
+    for p in cursor.fetchall() or []:
+        plan_status = "Newly Planted" if p.get("status") == "In Progress" else ""
+        items.append({
+            "id": p["id"],
+            "source": "crop_plan",
+            "farm_id": p.get("farm_id"),
+            "farm_name": farm_name,
+            "crop_name": p.get("crop_name") or "",
+            "variety": p.get("variety") or "",
+            "planting_date": p.get("planned_sowing_date"),
+            "expected_harvest_date": p.get("expected_harvest_date"),
+            "growth_status": plan_status,
+        })
+
+    return items
+
+
 @weather_bp.route("/farm-advisory", methods=["GET"])
 def get_farm_weather_advisory():
     """
-    Authenticated endpoint returning real-time weather, forecast, and basic agricultural
-    weather risk advisory for a farmer's registered farm location.
+    Authenticated endpoint returning real-time weather, forecast, basic weather risk advisory,
+    and crop-specific weather risk analysis & recommendations for a farmer's registered farm location.
     Enforces strict JWT authentication and farmer-level farm ownership isolation.
-    Endpoint: GET /api/weather/farm-advisory?farm_id=<optional_id>&days=5
+    Endpoint: GET /api/weather/farm-advisory?farm_id=<optional_id>&days=5&refresh=false
     """
     user_id, err_resp = _authenticate()
     if err_resp:
@@ -212,6 +285,8 @@ def get_farm_weather_advisory():
         days_int = max(1, min(5, int(raw_days)))
     except ValueError:
         days_int = 5
+
+    bypass_cache = request.args.get("refresh", "").strip().lower() in ("1", "true", "yes")
 
     # Parse optional configurable threshold overrides from query args
     threshold_override_keys = (
@@ -304,8 +379,13 @@ def get_farm_weather_advisory():
                 "thresholds": active_thresholds,
             }), 200
 
-        # Fetch live weather via WeatherAPI engine
-        fetch_result = fetch_weather_for_location(farm_location, days=days_int)
+        # Fetch farmer's registered crops/plans for this farm
+        crops_and_plans = _load_farm_crops_and_plans(
+            cursor, user_id, selected_farm["id"], selected_farm["farm_name"]
+        )
+
+        # Fetch live weather via WeatherAPI engine (reusing cache unless refresh=true)
+        fetch_result = fetch_weather_for_location(farm_location, days=days_int, use_cache=not bypass_cache)
         if not fetch_result["ok"]:
             return jsonify({
                 "status": "error",
@@ -315,7 +395,9 @@ def get_farm_weather_advisory():
                 "farms": farms,
                 "selected_farm": selected_farm,
                 "fetched_at": fetch_result["fetched_at"],
+                "cache_hit": False,
                 "thresholds": active_thresholds,
+                "crop_risk_analysis": analyze_farm_crops_weather(crops_and_plans, None),
             }), fetch_result["status_code"]
 
         snapshot = format_weather_snapshot(fetch_result["raw_data"])
@@ -328,10 +410,13 @@ def get_farm_weather_advisory():
                 "farms": farms,
                 "selected_farm": selected_farm,
                 "fetched_at": fetch_result["fetched_at"],
+                "cache_hit": fetch_result.get("cache_hit", False),
                 "thresholds": active_thresholds,
+                "crop_risk_analysis": analyze_farm_crops_weather(crops_and_plans, None),
             }), 502
 
         risk_assessment = assess_weather_risks(snapshot, thresholds=active_thresholds)
+        crop_risk_analysis = analyze_farm_crops_weather(crops_and_plans, snapshot)
 
         return jsonify({
             "status": "success",
@@ -341,10 +426,12 @@ def get_farm_weather_advisory():
             "location_resolved": snapshot["location_resolved"],
             "last_updated": snapshot["current"]["last_updated"],
             "fetched_at": fetch_result["fetched_at"],
+            "cache_hit": fetch_result.get("cache_hit", False),
             "current": snapshot["current"],
             "forecast": snapshot["forecast"],
             "forecast_available": snapshot["forecast_available"],
             "risk_assessment": risk_assessment,
+            "crop_risk_analysis": crop_risk_analysis,
         }), 200
 
     except Exception as e:
@@ -355,6 +442,124 @@ def get_farm_weather_advisory():
             "error_code": "INTERNAL_ERROR",
             "message": "Unable to retrieve farm weather advisory right now."
         }), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@weather_bp.route("/crop-risks", methods=["GET"])
+def get_crop_weather_risks():
+    """
+    Focused authenticated endpoint returning crop-specific weather risk analysis
+    and practical recommendations using cached WeatherAPI forecast when available.
+    Endpoint: GET /api/weather/crop-risks?farm_id=<optional_id>&crop_id=<optional_id>&days=5
+    """
+    user_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    raw_farm_id = request.args.get("farm_id", "").strip()
+    requested_farm_id = None
+    if raw_farm_id:
+        try:
+            requested_farm_id = int(raw_farm_id)
+            if requested_farm_id <= 0:
+                raise ValueError()
+        except ValueError:
+            return jsonify({"status": "error", "message": "Invalid farm_id parameter."}), 400
+
+    raw_crop_id = request.args.get("crop_id", "").strip()
+    requested_crop_id = None
+    if raw_crop_id:
+        try:
+            requested_crop_id = int(raw_crop_id)
+            if requested_crop_id <= 0:
+                raise ValueError()
+        except ValueError:
+            return jsonify({"status": "error", "message": "Invalid crop_id parameter."}), 400
+
+    raw_days = request.args.get("days", "5").strip()
+    try:
+        days_int = max(1, min(5, int(raw_days)))
+    except ValueError:
+        days_int = 5
+
+    bypass_cache = request.args.get("refresh", "").strip().lower() in ("1", "true", "yes")
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute("""
+            SELECT id, farm_name, location
+            FROM farms
+            WHERE user_id = %s
+            ORDER BY created_at DESC, id DESC
+        """, (user_id,))
+        farms = cursor.fetchall() or []
+
+        if not farms:
+            return jsonify({
+                "status": "success",
+                "weather_available": False,
+                "error_code": "NO_FARMS",
+                "crop_risk_analysis": analyze_farm_crops_weather([], None),
+            }), 200
+
+        if requested_farm_id is not None:
+            selected_farm = next((f for f in farms if f["id"] == requested_farm_id), None)
+            if not selected_farm:
+                return jsonify({"status": "error", "error_code": "FARM_NOT_FOUND", "message": "Farm not found or access denied."}), 404
+        else:
+            selected_farm = next((f for f in farms if (f.get("location") or "").strip()), farms[0])
+
+        crops_and_plans = _load_farm_crops_and_plans(
+            cursor, user_id, selected_farm["id"], selected_farm.get("farm_name") or "", crop_id_filter=requested_crop_id
+        )
+        if crops_and_plans is None:
+            return jsonify({"status": "error", "error_code": "CROP_NOT_FOUND", "message": "Crop not found or access denied."}), 404
+
+        farm_location = (selected_farm.get("location") or "").strip()
+        if not farm_location:
+            return jsonify({
+                "status": "success",
+                "weather_available": False,
+                "error_code": "NO_FARM_LOCATION",
+                "selected_farm": selected_farm,
+                "crop_risk_analysis": analyze_farm_crops_weather(crops_and_plans, None),
+            }), 200
+
+        fetch_result = fetch_weather_for_location(farm_location, days=days_int, use_cache=not bypass_cache)
+        if not fetch_result["ok"]:
+            return jsonify({
+                "status": "error",
+                "weather_available": False,
+                "error_code": fetch_result["error_code"],
+                "message": fetch_result["message"],
+                "selected_farm": selected_farm,
+                "crop_risk_analysis": analyze_farm_crops_weather(crops_and_plans, None),
+            }), fetch_result["status_code"]
+
+        snapshot = format_weather_snapshot(fetch_result["raw_data"])
+        crop_risk_analysis = analyze_farm_crops_weather(crops_and_plans, snapshot)
+
+        return jsonify({
+            "status": "success",
+            "weather_available": True,
+            "selected_farm": selected_farm,
+            "cache_hit": fetch_result.get("cache_hit", False),
+            "last_updated": snapshot["current"]["last_updated"],
+            "fetched_at": fetch_result["fetched_at"],
+            "crop_risk_analysis": crop_risk_analysis,
+        }), 200
+
+    except Exception as e:
+        print(f"Error in get_crop_weather_risks: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to analyze crop weather risks right now."}), 500
     finally:
         if cursor:
             cursor.close()
