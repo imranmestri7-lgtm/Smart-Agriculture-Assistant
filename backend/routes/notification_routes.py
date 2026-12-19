@@ -5,6 +5,10 @@ import requests
 from flask import Blueprint, jsonify, request
 from config import get_db_connection
 from utils.auth_tokens import get_user_id_from_token
+from utils.weather_alert_engine import (
+    get_weather_category_preferences,
+    sync_weather_alerts_for_user,
+)
 
 notification_bp = Blueprint("notifications", __name__, url_prefix="/api/notifications")
 
@@ -39,11 +43,16 @@ def _get_preferences(cursor, user_id):
         WHERE user_id = %s
     """, (user_id,))
     row = cursor.fetchone()
+    weather_cats = get_weather_category_preferences(cursor, user_id)
     if row:
         return {
             "crop_reminders": bool(row.get("crop_reminders", 1)),
             "irrigation_alerts": bool(row.get("irrigation_alerts", 1)),
             "weather_alerts": bool(row.get("weather_alerts", 1)),
+            "weather_heavy_rain": weather_cats["weather_heavy_rain"],
+            "weather_extreme_temp": weather_cats["weather_extreme_temp"],
+            "weather_strong_wind": weather_cats["weather_strong_wind"],
+            "weather_dry_conditions": weather_cats["weather_dry_conditions"],
             "disease_reminders": bool(row.get("disease_reminders", 1)),
             "activity_reminders": bool(row.get("activity_reminders", 1)),
             "inventory_alerts": bool(row.get("inventory_alerts", 1)),
@@ -53,6 +62,10 @@ def _get_preferences(cursor, user_id):
         "crop_reminders": True,
         "irrigation_alerts": True,
         "weather_alerts": True,
+        "weather_heavy_rain": True,
+        "weather_extreme_temp": True,
+        "weather_strong_wind": True,
+        "weather_dry_conditions": True,
         "disease_reminders": True,
         "activity_reminders": True,
         "inventory_alerts": True,
@@ -328,6 +341,18 @@ def _generate_notifications(connection, cursor, user_id):
             except Exception as e:
                 # Silently catch network timeouts; do NOT invent weather alerts
                 pass
+
+    # =========================================================================
+    # 3B. CROP-SPECIFIC SMART WEATHER ALERTS SYNC (Feature Upgrade 10 Phase 3)
+    # =========================================================================
+    try:
+        if prefs["weather_alerts"]:
+            sync_weather_alerts_for_user(
+                connection, cursor, user_id, use_cache=True, dispatch_push_fn=None
+            )
+    except Exception:
+        # Mock DB cursors or offline states fall back cleanly
+        pass
 
     # =========================================================================
     # 4. DISEASE PREVENTION & DIAGNOSIS ALERTS
@@ -766,6 +791,11 @@ def update_preferences():
     inventory_alerts = 1 if data.get("inventory_alerts", True) else 0
     push_enabled = 1 if data.get("push_enabled", True) else 0
 
+    weather_heavy_rain = 1 if data.get("weather_heavy_rain", True) else 0
+    weather_extreme_temp = 1 if data.get("weather_extreme_temp", True) else 0
+    weather_strong_wind = 1 if data.get("weather_strong_wind", True) else 0
+    weather_dry_conditions = 1 if data.get("weather_dry_conditions", True) else 0
+
     connection = None
     cursor = None
     try:
@@ -784,6 +814,19 @@ def update_preferences():
                 inventory_alerts = VALUES(inventory_alerts),
                 push_enabled = VALUES(push_enabled)
         """, (user_id, crop_reminders, irrigation_alerts, weather_alerts, disease_reminders, activity_reminders, inventory_alerts, push_enabled))
+
+        try:
+            cursor.execute("""
+                UPDATE notification_preferences
+                SET weather_heavy_rain = %s,
+                    weather_extreme_temp = %s,
+                    weather_strong_wind = %s,
+                    weather_dry_conditions = %s
+                WHERE user_id = %s
+            """, (weather_heavy_rain, weather_extreme_temp, weather_strong_wind, weather_dry_conditions, user_id))
+        except Exception:
+            pass
+
         connection.commit()
 
         updated_prefs = _get_preferences(cursor, user_id)
@@ -966,41 +1009,73 @@ def _dispatch_push_to_user(connection, cursor, user_id, title, body, url=None, t
     """
     Attempt to deliver WebPush notification to the farmer's registered devices.
     Safely removes dead/expired subscriptions (HTTP 404 or 410).
-    Falls back gracefully when pywebpush or VAPID is unavailable.
+    Never falsely claims verified push delivery when pywebpush, VAPID keys,
+    or real remote push endpoints are unavailable; falls back cleanly to in-app notifications.
     """
     prefs = _get_preferences(cursor, user_id)
     if not prefs.get("push_enabled"):
-        return {"attempted": 0, "delivered": 0, "expired_removed": 0, "reason": "push_disabled"}
+        return {
+            "attempted": 0,
+            "delivered": 0,
+            "simulated": 0,
+            "failed": 0,
+            "expired_removed": 0,
+            "push_available": False,
+            "reason": "push_disabled",
+            "fallback": "in_app",
+        }
 
     cursor.execute("SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = %s", (user_id,))
     subs = cursor.fetchall() or []
     if not subs:
-        return {"attempted": 0, "delivered": 0, "expired_removed": 0, "reason": "no_subscriptions"}
+        return {
+            "attempted": 0,
+            "delivered": 0,
+            "simulated": 0,
+            "failed": 0,
+            "expired_removed": 0,
+            "push_available": False,
+            "reason": "no_subscriptions",
+            "fallback": "in_app",
+        }
 
     delivered = 0
+    simulated = 0
+    failed = 0
     expired_removed = 0
     payload_json = json.dumps({
         "title": title,
         "body": body,
         "icon": "/images/icons/icon-192x192.png",
         "badge": "/images/icons/icon-72x72.png",
-        "data": {"url": url or "/farmer.html#cropPlanningSection"},
+        "data": {"url": url or "/farmer.html#notificationSection"},
         "tag": tag
     })
 
-    vapid_private_key = os.getenv("VAPID_PRIVATE_KEY")
+    vapid_private_key = os.getenv("VAPID_PRIVATE_KEY", "").strip()
     vapid_claims = {"sub": f"mailto:{os.getenv('VAPID_CLAIM_EMAIL', 'support@agrismart.org')}"}
+
+    try:
+        from pywebpush import webpush
+        has_webpush = True
+    except ImportError:
+        webpush = None
+        has_webpush = False
 
     for sub in subs:
         sub_id = sub["id"]
         endpoint = sub.get("endpoint", "")
-        # Simulated push delivery for local/testing endpoints
-        if "browser.push.local" in endpoint or not vapid_private_key:
-            delivered += 1
+
+        # Local synthetic fallback endpoint: record transparently as local/simulated, not verified remote push
+        if "browser.push.local" in endpoint:
+            simulated += 1
+            continue
+
+        if not vapid_private_key or not has_webpush:
+            failed += 1
             continue
 
         try:
-            from pywebpush import webpush
             subscription_info = {
                 "endpoint": endpoint,
                 "keys": {
@@ -1023,13 +1098,31 @@ def _dispatch_push_to_user(connection, cursor, user_id, title, body, url=None, t
                 connection.commit()
                 expired_removed += 1
             else:
+                failed += 1
                 print(f"Push delivery warning for sub {sub_id}: {ex}")
+
+    if not has_webpush and delivered == 0:
+        reason = "pywebpush_unavailable"
+    elif not vapid_private_key and delivered == 0:
+        reason = "vapid_not_configured"
+    elif delivered > 0:
+        reason = "dispatched"
+    elif expired_removed > 0:
+        reason = "subscriptions_expired"
+    elif simulated > 0:
+        reason = "local_subscription_only"
+    else:
+        reason = "delivery_failed"
 
     return {
         "attempted": len(subs),
         "delivered": delivered,
+        "simulated": simulated,
+        "failed": failed,
         "expired_removed": expired_removed,
-        "reason": "dispatched"
+        "push_available": delivered > 0,
+        "reason": reason,
+        "fallback": "in_app",
     }
 
 
