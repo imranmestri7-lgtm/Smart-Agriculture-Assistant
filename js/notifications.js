@@ -277,6 +277,7 @@
                         renderNotifications([]);
                     }
                 }
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to mark notification read:", err);
@@ -325,6 +326,7 @@
                         renderNotifications([]);
                     }
                 }
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to mark notification unread:", err);
@@ -348,6 +350,7 @@
                 const data = await resp.json();
                 updateBadges(data.unread_count);
                 loadNotifications();
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to mark all read:", err);
@@ -378,6 +381,7 @@
                 if (listContainer && listContainer.children.length === 0) {
                     renderNotifications([]);
                 }
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to delete notification:", err);
@@ -404,6 +408,7 @@
                 const data = await resp.json();
                 updateBadges(0);
                 renderNotifications([]);
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to clear notifications:", err);
@@ -507,6 +512,17 @@
         }
     }
 
+    function syncWeatherCategoryGroupState() {
+        const master = document.getElementById("prefWeatherAlerts");
+        const group = document.getElementById("weatherCategoryPrefsGroup");
+        if (!master || !group) return;
+        const enabled = !!master.checked;
+        group.classList.toggle("is-disabled", !enabled);
+        group.querySelectorAll("input[type='checkbox']").forEach((cb) => {
+            cb.disabled = !enabled;
+        });
+    }
+
     /**
      * Notification Preferences
      */
@@ -531,12 +547,21 @@
                 const weathCheck = document.getElementById("prefWeatherAlerts");
                 const disCheck = document.getElementById("prefDiseaseReminders");
                 const pushCheck = document.getElementById("prefPushEnabled");
+                const rainCheck = document.getElementById("prefWeatherHeavyRain");
+                const tempCheck = document.getElementById("prefWeatherExtremeTemp");
+                const windCheck = document.getElementById("prefWeatherStrongWind");
+                const dryCheck = document.getElementById("prefWeatherDryConditions");
 
                 if (cropCheck) cropCheck.checked = !!p.crop_reminders;
                 if (irrigCheck) irrigCheck.checked = !!p.irrigation_alerts;
                 if (weathCheck) weathCheck.checked = !!p.weather_alerts;
                 if (disCheck) disCheck.checked = !!p.disease_reminders;
                 if (pushCheck) pushCheck.checked = !!p.push_enabled;
+                if (rainCheck) rainCheck.checked = p.weather_heavy_rain !== false;
+                if (tempCheck) tempCheck.checked = p.weather_extreme_temp !== false;
+                if (windCheck) windCheck.checked = p.weather_strong_wind !== false;
+                if (dryCheck) dryCheck.checked = p.weather_dry_conditions !== false;
+                syncWeatherCategoryGroupState();
             }
 
             modal.style.display = "flex";
@@ -556,6 +581,10 @@
             crop_reminders: document.getElementById("prefCropReminders")?.checked ?? true,
             irrigation_alerts: document.getElementById("prefIrrigationAlerts")?.checked ?? true,
             weather_alerts: document.getElementById("prefWeatherAlerts")?.checked ?? true,
+            weather_heavy_rain: document.getElementById("prefWeatherHeavyRain")?.checked ?? true,
+            weather_extreme_temp: document.getElementById("prefWeatherExtremeTemp")?.checked ?? true,
+            weather_strong_wind: document.getElementById("prefWeatherStrongWind")?.checked ?? true,
+            weather_dry_conditions: document.getElementById("prefWeatherDryConditions")?.checked ?? true,
             disease_reminders: document.getElementById("prefDiseaseReminders")?.checked ?? true,
             push_enabled: pushEnabled
         };
@@ -573,7 +602,8 @@
             if (resp.ok) {
                 const modal = document.getElementById("notificationPrefsModal");
                 if (modal) modal.style.display = "none";
-                loadNotifications();
+                await loadNotifications();
+                window.dispatchEvent(new CustomEvent("notificationsUpdated"));
             }
         } catch (err) {
             console.error("Failed to save preferences:", err);
@@ -651,6 +681,12 @@
             prefsForm.addEventListener("submit", savePreferences);
         }
 
+        // Master weather checkbox controls weather risk sub-preferences
+        const weathMaster = document.getElementById("prefWeatherAlerts");
+        if (weathMaster) {
+            weathMaster.addEventListener("change", syncWeatherCategoryGroupState);
+        }
+
         // Push Checkbox user prompt
         const pushCheck = document.getElementById("prefPushEnabled");
         if (pushCheck) {
@@ -703,7 +739,9 @@
         markAllRead,
         markSingleRead,
         markSingleUnread,
-        clearAllNotifications
+        clearAllNotifications,
+        openPreferencesModal,
+        requestPushPermissionAndSubscribe
     };
 
     if (document.readyState === "loading") {
