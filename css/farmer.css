@@ -9605,3 +9605,319 @@
         grid-template-columns: 1fr;
     }
 }
+
+/* =====================================================
+   DASHBOARD SMART WEATHER ALERTS & SUB-PREFS (PHASE 3)
+   ===================================================== */
+
+.dashboard-weather-alerts-panel {
+    margin-bottom: 16px;
+    background: #ffffff;
+    border: 1px solid #fed7aa;
+    border-radius: 14px;
+    padding: 16px 18px;
+}
+
+.dwa-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+}
+
+.dwa-heading-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.dwa-heading-row h4 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 700;
+    color: #0f172a;
+}
+
+.dwa-counts-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 6px;
+}
+
+.dwa-count-pill {
+    font-size: 0.76rem;
+    padding: 2px 10px;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+.dwa-count-pill.count-active {
+    background: #ffedd5;
+    color: #9a3412;
+}
+
+.dwa-count-pill.count-unread {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.dwa-count-pill.count-resolved {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dwa-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dwa-push-pill {
+    font-size: 0.76rem;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    white-space: nowrap;
+}
+
+.dwa-push-pill.status-granted {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dwa-push-pill.status-inapp {
+    background: #f1f5f9;
+    color: #475569;
+}
+
+.btn-dwa-enable-push,
+.btn-dwa-prefs {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
+    border-radius: 8px;
+    padding: 5px 11px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background 0.15s ease;
+    white-space: nowrap;
+}
+
+.btn-dwa-enable-push {
+    border-color: #38bdf8;
+    color: #0369a1;
+    background: #f0f9ff;
+}
+
+.btn-dwa-enable-push:hover,
+.btn-dwa-prefs:hover {
+    background: #e2e8f0;
+}
+
+.dwa-alerts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.dwa-alert-card {
+    border-radius: 10px;
+    padding: 12px 14px;
+    border: 1px solid #e2e8f0;
+    background: #fff;
+}
+
+.dwa-alert-card.is-unread {
+    box-shadow: inset 4px 0 0 #dc2626;
+}
+
+.dwa-alert-card.is-resolved {
+    background: #f8fafc;
+    border-color: #cbd5e1;
+    opacity: 0.92;
+}
+
+.dwa-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.dwa-card-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 0.94rem;
+    color: #0f172a;
+}
+
+.dwa-unread-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #dc2626;
+    display: inline-block;
+    flex-shrink: 0;
+}
+
+.dwa-farm-chip {
+    font-size: 0.73rem;
+    background: rgba(15, 23, 42, 0.06);
+    padding: 2px 8px;
+    border-radius: 999px;
+    color: #334155;
+    font-weight: 600;
+}
+
+.dwa-card-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.dwa-status-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.dwa-status-pill.status-active {
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.dwa-status-pill.status-resolved {
+    background: #dcfce7;
+    color: #166534;
+}
+
+.dwa-card-meta {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 0.78rem;
+    color: #475569;
+    margin-top: 6px;
+}
+
+.dwa-why {
+    margin: 6px 0;
+    font-size: 0.84rem;
+    color: #1e293b;
+    line-height: 1.42;
+}
+
+.dwa-precautions {
+    background: rgba(248, 250, 252, 0.85);
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.8rem;
+    color: #334155;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.dwa-card-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-top: 8px;
+}
+
+.btn-dwa-link {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #0369a1;
+    text-decoration: none;
+}
+
+.btn-dwa-link:hover {
+    text-decoration: underline;
+}
+
+.btn-dwa-toggle {
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #0f172a;
+    border-radius: 7px;
+    padding: 4px 10px;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-dwa-toggle:hover {
+    background: #f1f5f9;
+}
+
+.dwa-empty-box {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    border-radius: 10px;
+    padding: 12px 14px;
+    font-size: 0.86rem;
+    color: #166534;
+}
+
+/* Weather risk sub-preferences inside Notification Preferences modal */
+.weather-subprefs-group {
+    margin: -4px 0 6px 14px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border-left: 3px solid #38bdf8;
+    border-radius: 0 8px 8px 0;
+    transition: opacity 0.15s ease;
+}
+
+.weather-subprefs-group.is-disabled {
+    opacity: 0.5;
+}
+
+.weather-subprefs-title {
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0369a1;
+    margin-bottom: 6px;
+}
+
+.weather-subprefs-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 6px 12px;
+}
+
+.weather-subpref-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.8rem;
+    color: #334155;
+    cursor: pointer;
+}
+
+@media (max-width: 600px) {
+    .weather-subprefs-grid {
+        grid-template-columns: 1fr;
+    }
+    .dwa-card-actions {
+        justify-content: flex-start;
+    }
+}
