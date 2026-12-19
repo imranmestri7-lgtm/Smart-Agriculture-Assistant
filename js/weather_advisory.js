@@ -1,6 +1,6 @@
 /**
- * AgriSmart - Feature Upgrade 10 (Phase 1 & Phase 2): Smart Weather Advisory Foundation &
- * Crop-Specific Weather Risk & Recommendations Controller
+ * AgriSmart - Feature Upgrade 10 (Phases 1, 2 & 3):
+ * Smart Weather Advisory, Crop-Specific Risk Recommendations, & Smart Weather Alerts Controller
  */
 
 (function () {
@@ -12,6 +12,7 @@
     let selectedFarmId = localStorage.getItem(SELECTED_FARM_STORAGE_KEY) || "";
     let isLoading = false;
     let cropRiskFilterMode = "all"; // 'all' | 'at_risk'
+    let alertStatusFilter = "active"; // 'active' | 'resolved' | 'all'
 
     function getAuthToken() {
         return localStorage.getItem("agriSmartToken") || localStorage.getItem("token");
@@ -247,6 +248,140 @@
         `;
     }
 
+    function getPushStatusBadgeHtml() {
+        const supported = ("Notification" in window) && ("serviceWorker" in navigator);
+        if (!supported) {
+            return `<span class="dwa-push-pill status-inapp" title="${escapeHtml(t("dwa_push_inapp_only_hint", "Browser push is unavailable; alerts are delivered in-app."))}">🔔 ${escapeHtml(t("dwa_inapp_only", "In-App Alerts"))}</span>`;
+        }
+        const perm = Notification.permission;
+        if (perm === "granted") {
+            return `<span class="dwa-push-pill status-granted">🔔 ${escapeHtml(t("dwa_push_permitted", "Device Alerts Ready"))}</span>`;
+        }
+        if (perm === "denied") {
+            return `<span class="dwa-push-pill status-inapp" title="${escapeHtml(t("dwa_push_denied_hint", "Browser notifications blocked; delivering in-app notifications."))}">🔕 ${escapeHtml(t("dwa_inapp_only", "In-App Alerts"))}</span>`;
+        }
+        return `
+            <button type="button" class="btn-dwa-enable-push" onclick="WeatherAdvisory.enablePushFromUserAction()">
+                🔔 ${escapeHtml(t("btn_enable_push_alerts", "Enable Device Push"))}
+            </button>
+        `;
+    }
+
+    function renderDashboardWeatherAlertsHtml(payload) {
+        const summary = (payload && payload.weather_alerts_summary) || {};
+        const counts = summary.counts || { active: 0, resolved: 0, unread: 0, total: 0 };
+        const allAlerts = Array.isArray(summary.alerts) ? summary.alerts : [];
+
+        let filtered = allAlerts;
+        if (alertStatusFilter === "active") {
+            filtered = allAlerts.filter((a) => a.status === "active");
+        } else if (alertStatusFilter === "resolved") {
+            filtered = allAlerts.filter((a) => a.status === "resolved");
+        }
+
+        const listHtml = filtered.length > 0
+            ? filtered.map((a) => {
+                const rBadge = getRiskBadgeInfo(a.risk_level);
+                const hIcon = getRiskTypeIcon(a.risk_type);
+                const hTitle = getRiskTypeTitle(a.risk_type, a.risk_type);
+                const isResolved = a.status === "resolved";
+                const statusPill = isResolved
+                    ? `<span class="dwa-status-pill status-resolved">✅ ${escapeHtml(t("dwa_status_resolved", "Resolved"))}</span>`
+                    : `<span class="dwa-status-pill status-active">⚡ ${escapeHtml(t("dwa_status_active", "Active"))}</span>`;
+                const unreadDot = (!a.is_read && a.status === "active")
+                    ? `<span class="dwa-unread-dot" title="${escapeHtml(t("dwa_unread_lbl", "Unread"))}"></span>`
+                    : "";
+
+                const readToggleBtn = a.notification_id
+                    ? (a.is_read
+                        ? `<button type="button" class="btn-dwa-toggle" onclick="WeatherAdvisory.toggleAlertRead(${a.notification_id}, false)">↺ ${escapeHtml(t("mark_as_unread", "Mark Unread"))}</button>`
+                        : `<button type="button" class="btn-dwa-toggle" onclick="WeatherAdvisory.toggleAlertRead(${a.notification_id}, true)">✓ ${escapeHtml(t("mark_as_read", "Mark Read"))}</button>`)
+                    : "";
+
+                const irrigPrec = (a.precautions && a.precautions.irrigation_timing) || "";
+                const protPrec = (a.precautions && a.precautions.field_protection) || "";
+
+                return `
+                    <div class="dwa-alert-card ${isResolved ? "is-resolved" : escapeHtml(rBadge.cls)} ${!a.is_read && !isResolved ? "is-unread" : ""}">
+                        <div class="dwa-card-top">
+                            <div class="dwa-card-title">
+                                ${unreadDot}
+                                <span>${hIcon}</span>
+                                <strong>${escapeHtml(a.crop_name)} — ${escapeHtml(hTitle)}</strong>
+                                <span class="dwa-farm-chip">🏡 ${escapeHtml(a.farm_name)}</span>
+                            </div>
+                            <div class="dwa-card-badges">
+                                ${statusPill}
+                                <span class="risk-level-pill ${escapeHtml(rBadge.cls)}">${rBadge.icon} ${escapeHtml(rBadge.label)}</span>
+                            </div>
+                        </div>
+                        <div class="dwa-card-meta">
+                            <span>🗓️ ${escapeHtml(a.forecast_period || t("dwa_current_window", "Current window"))}</span>
+                            ${a.observed_metric ? `<span>📊 ${escapeHtml(a.observed_metric)}</span>` : ""}
+                        </div>
+                        ${a.why_affected ? `<p class="dwa-why">${escapeHtml(a.why_affected)}</p>` : ""}
+                        ${(irrigPrec || protPrec) ? `
+                            <div class="dwa-precautions">
+                                ${irrigPrec ? `<div><strong>💧 ${escapeHtml(t("lbl_irrig_precaution", "Irrigation:"))}</strong> ${escapeHtml(irrigPrec)}</div>` : ""}
+                                ${protPrec ? `<div><strong>🛡️ ${escapeHtml(t("lbl_prot_precaution", "Protection:"))}</strong> ${escapeHtml(protPrec)}</div>` : ""}
+                            </div>
+                        ` : ""}
+                        <div class="dwa-card-actions">
+                            <a href="#cropWeatherRisksPanel" class="btn-dwa-link">🌾 ${escapeHtml(t("btn_view_crop_risk_sec", "Crop Risk Info →"))}</a>
+                            <a href="#notificationSection" class="btn-dwa-link" onclick="if(window.agriSmartNotifications){window.agriSmartNotifications.loadNotifications();}">🔔 ${escapeHtml(t("btn_open_notif_center", "Notification Center →"))}</a>
+                            ${readToggleBtn}
+                        </div>
+                    </div>
+                `;
+            }).join("")
+            : `
+                <div class="dwa-empty-box">
+                    <span>✅</span>
+                    <span>${escapeHtml(alertStatusFilter === "resolved"
+                        ? t("dwa_no_resolved_alerts", "No resolved weather alerts recorded for this farm yet.")
+                        : t("dwa_no_active_alerts", "No active weather alerts for this farm right now."))}</span>
+                </div>
+            `;
+
+        return `
+            <div class="dashboard-weather-alerts-panel" id="dashboardWeatherAlertsPanel">
+                <div class="dwa-header">
+                    <div class="dwa-title-block">
+                        <div class="dwa-heading-row">
+                            <span>🔔</span>
+                            <h4>${escapeHtml(t("dwa_panel_title", "Active Weather Alerts & Center Sync"))}</h4>
+                        </div>
+                        <div class="dwa-counts-bar">
+                            <span class="dwa-count-pill count-active">${escapeHtml(t("dwa_cnt_active", "Active"))}: <strong id="dwaActiveCount">${counts.active}</strong></span>
+                            <span class="dwa-count-pill count-unread">${escapeHtml(t("dwa_cnt_unread", "Unread"))}: <strong id="dwaUnreadCount">${counts.unread}</strong></span>
+                            <span class="dwa-count-pill count-resolved">${escapeHtml(t("dwa_cnt_resolved", "Resolved"))}: <strong id="dwaResolvedCount">${counts.resolved}</strong></span>
+                        </div>
+                    </div>
+                    <div class="dwa-controls">
+                        <div class="cwr-filter-pills">
+                            <button type="button" class="cwr-filter-btn ${alertStatusFilter === "active" ? "active" : ""}" onclick="WeatherAdvisory.setAlertFilter('active')">
+                                ${escapeHtml(t("dwa_tab_active", "Active"))} (${counts.active})
+                            </button>
+                            <button type="button" class="cwr-filter-btn ${alertStatusFilter === "resolved" ? "active" : ""}" onclick="WeatherAdvisory.setAlertFilter('resolved')">
+                                ${escapeHtml(t("dwa_tab_resolved", "Resolved"))} (${counts.resolved})
+                            </button>
+                            <button type="button" class="cwr-filter-btn ${alertStatusFilter === "all" ? "active" : ""}" onclick="WeatherAdvisory.setAlertFilter('all')">
+                                ${escapeHtml(t("dwa_tab_all", "All"))} (${counts.total})
+                            </button>
+                        </div>
+                        ${getPushStatusBadgeHtml()}
+                        <button type="button" class="btn-dwa-prefs" onclick="if(window.agriSmartNotifications && window.agriSmartNotifications.openPreferencesModal){window.agriSmartNotifications.openPreferencesModal();}">
+                            ⚙️ ${escapeHtml(t("btn_alert_prefs", "Alert Preferences"))}
+                        </button>
+                    </div>
+                </div>
+                <div class="dwa-alerts-list">
+                    ${listHtml}
+                </div>
+            </div>
+        `;
+    }
+
     function renderCropRiskSectionHtml(payload) {
         const cropAnalysis = payload && payload.crop_risk_analysis;
 
@@ -320,8 +455,7 @@
         const cardsHtml = visibleRisks.length > 0
             ? `
                 <div class="crop-risk-cards-grid">
-                    ${visibleRisks.map((risk, idx) => {
-                        // Find real global index inside cropAnalysis.risks so detail modal matches
+                    ${visibleRisks.map((risk) => {
                         const globalIdx = risks.indexOf(risk);
                         const rBadge = getRiskBadgeInfo(risk.risk_level);
                         const hIcon = getRiskTypeIcon(risk.risk_type);
@@ -511,6 +645,7 @@
             + `${t("thresh_wind", "Wind")} ≥ ${thresholds.wind_moderate_kph ?? 25} km/h | `
             + `${t("thresh_dry", "Dry RH")} ≤ ${thresholds.dry_humidity_max_pct ?? 35}%`;
 
+        const alertsPanelHtml = renderDashboardWeatherAlertsHtml(payload);
         const cropRisksSectionHtml = renderCropRiskSectionHtml(payload);
 
         container.innerHTML = `
@@ -561,6 +696,9 @@
                     </div>
                 </div>
             </div>
+
+            <!-- Active Smart Weather Alerts Panel (Phase 3) -->
+            ${alertsPanelHtml}
 
             <!-- Basic Weather Risk Detection Panel -->
             <div class="weather-risk-panel">
@@ -688,6 +826,75 @@
         }
     }
 
+    function setAlertFilter(mode) {
+        alertStatusFilter = ["active", "resolved", "all"].includes(mode) ? mode : "active";
+        if (lastAdvisoryPayload) {
+            renderWeatherAdvisory(lastAdvisoryPayload);
+        }
+    }
+
+    async function refreshAlertsOnly() {
+        const token = getAuthToken();
+        if (!token || !lastAdvisoryPayload || !lastAdvisoryPayload.weather_available) return;
+
+        const farmId = (lastAdvisoryPayload.selected_farm && lastAdvisoryPayload.selected_farm.id) || selectedFarmId;
+        const params = new URLSearchParams();
+        if (farmId) params.set("farm_id", String(farmId));
+
+        try {
+            const res = await fetch(`/api/weather/alerts?${params.toString()}`, {
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (res.ok) {
+                const alertData = await res.json();
+                lastAdvisoryPayload.weather_alerts_summary = {
+                    counts: alertData.counts,
+                    alerts: alertData.alerts
+                };
+                renderWeatherAdvisory(lastAdvisoryPayload);
+            }
+        } catch (err) {
+            console.warn("Could not refresh weather alerts summary:", err);
+        }
+    }
+
+    async function toggleAlertRead(notificationId, markRead) {
+        const token = getAuthToken();
+        if (!token || !notificationId) return;
+
+        const endpoint = markRead
+            ? `/api/notifications/${notificationId}/read`
+            : `/api/notifications/${notificationId}/unread`;
+
+        try {
+            const res = await fetch(endpoint, {
+                method: "PATCH",
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (res.ok) {
+                await refreshAlertsOnly();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to toggle weather alert read status:", err);
+        }
+    }
+
+    async function enablePushFromUserAction() {
+        if (window.agriSmartNotifications && typeof window.agriSmartNotifications.requestPushPermissionAndSubscribe === "function") {
+            const granted = await window.agriSmartNotifications.requestPushPermissionAndSubscribe();
+            if (granted) {
+                // Re-render badge cleanly
+                if (lastAdvisoryPayload) {
+                    renderWeatherAdvisory(lastAdvisoryPayload);
+                }
+            }
+        }
+    }
+
     async function loadFarmWeather(farmIdOverride = null, bypassCache = false) {
         const token = getAuthToken();
         if (!token) return;
@@ -711,7 +918,6 @@
             });
             const data = await res.json();
 
-            // If previously cached farm_id was deleted or invalid, retry once without farm_id
             if (res.status === 404 && targetFarmId && data && data.error_code === "FARM_NOT_FOUND") {
                 localStorage.removeItem(SELECTED_FARM_STORAGE_KEY);
                 selectedFarmId = "";
@@ -723,6 +929,11 @@
             populateFarmSelector(data.farms || [], data.selected_farm);
             setMetaLabels(data);
             renderWeatherAdvisory(data);
+
+            // Sync navbar bell and Notification Center badges after weather alerts evaluate
+            if (window.agriSmartNotifications) {
+                window.agriSmartNotifications.loadUnreadCount();
+            }
         } catch (err) {
             console.error("Failed to fetch farm weather advisory:", err);
             lastAdvisoryPayload = {
@@ -782,6 +993,10 @@
         window.addEventListener("cropsUpdated", () => {
             loadFarmWeather(selectedFarmId, false);
         });
+
+        window.addEventListener("notificationsUpdated", () => {
+            refreshAlertsOnly();
+        });
     }
 
     function init() {
@@ -803,6 +1018,10 @@
         openRiskDetail,
         closeRiskDetail,
         setFilterMode,
+        setAlertFilter,
+        toggleAlertRead,
+        enablePushFromUserAction,
+        refreshAlertsOnly,
         getLastPayload: () => lastAdvisoryPayload
     };
 })();
