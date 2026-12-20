@@ -843,6 +843,7 @@
 
         try {
             const res = await fetch(`/api/weather/alerts?${params.toString()}`, {
+                cache: "no-store",
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
@@ -914,6 +915,7 @@
 
         try {
             const res = await fetch(`/api/weather/farm-advisory?${params.toString()}`, {
+                cache: "no-store",
                 headers: { "Authorization": `Bearer ${token}` }
             });
             const data = await res.json();
