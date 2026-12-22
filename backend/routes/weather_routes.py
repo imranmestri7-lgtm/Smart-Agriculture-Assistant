@@ -13,6 +13,11 @@ from utils.weather_advisory_engine import (
     assess_weather_risks,
 )
 from utils.crop_weather_risk_engine import analyze_farm_crops_weather
+from utils.weather_alert_engine import (
+    sync_weather_alerts_for_user,
+    get_weather_alerts_summary,
+)
+from routes.notification_routes import _dispatch_push_to_user
 
 weather_bp = Blueprint("weather", __name__, url_prefix="/api/weather")
 
@@ -418,6 +423,21 @@ def get_farm_weather_advisory():
         risk_assessment = assess_weather_risks(snapshot, thresholds=active_thresholds)
         crop_risk_analysis = analyze_farm_crops_weather(crops_and_plans, snapshot)
 
+        # Synchronize smart weather alerts (uses cached forecast just fetched -> 0 duplicate API calls)
+        weather_alerts_summary = {"counts": {"active": 0, "resolved": 0, "unread": 0, "total": 0}, "alerts": []}
+        try:
+            sync_weather_alerts_for_user(
+                connection,
+                cursor,
+                user_id,
+                farm_id=selected_farm["id"],
+                use_cache=True,
+                dispatch_push_fn=None,
+            )
+            weather_alerts_summary = get_weather_alerts_summary(cursor, user_id, farm_id=selected_farm["id"])
+        except Exception as sync_err:
+            print(f"Warning: weather alerts sync skipped: {sync_err}")
+
         return jsonify({
             "status": "success",
             "weather_available": True,
@@ -432,6 +452,7 @@ def get_farm_weather_advisory():
             "forecast_available": snapshot["forecast_available"],
             "risk_assessment": risk_assessment,
             "crop_risk_analysis": crop_risk_analysis,
+            "weather_alerts_summary": weather_alerts_summary,
         }), 200
 
     except Exception as e:
@@ -560,6 +581,128 @@ def get_crop_weather_risks():
     except Exception as e:
         print(f"Error in get_crop_weather_risks: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Unable to analyze crop weather risks right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@weather_bp.route("/alerts", methods=["GET"])
+def list_weather_alerts():
+    """
+    Return persisted smart weather alerts and active/resolved/unread counts
+    for the authenticated farmer, optionally filtered by farm_id and status.
+    Endpoint: GET /api/weather/alerts?farm_id=<optional_id>&status=all|active|resolved
+    """
+    user_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    raw_farm_id = request.args.get("farm_id", "").strip()
+    requested_farm_id = None
+    if raw_farm_id:
+        try:
+            requested_farm_id = int(raw_farm_id)
+            if requested_farm_id <= 0:
+                raise ValueError()
+        except ValueError:
+            return jsonify({"status": "error", "message": "Invalid farm_id parameter."}), 400
+
+    status_filter = request.args.get("status", "all").strip().lower()
+    if status_filter not in ("all", "active", "resolved"):
+        return jsonify({"status": "error", "message": "Invalid status filter. Use all, active, or resolved."}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        if requested_farm_id is not None:
+            cursor.execute("SELECT id FROM farms WHERE id = %s AND user_id = %s", (requested_farm_id, user_id))
+            if not cursor.fetchone():
+                return jsonify({"status": "error", "error_code": "FARM_NOT_FOUND", "message": "Farm not found or access denied."}), 404
+
+        summary = get_weather_alerts_summary(cursor, user_id, farm_id=requested_farm_id, status_filter=status_filter)
+
+        cursor.execute("SELECT COUNT(*) AS cnt FROM push_subscriptions WHERE user_id = %s", (user_id,))
+        sub_cnt = int(cursor.fetchone()["cnt"] or 0)
+
+        return jsonify({
+            "status": "success",
+            "counts": summary["counts"],
+            "alerts": summary["alerts"],
+            "has_push_subscription": sub_cnt > 0,
+        }), 200
+    except Exception as e:
+        print(f"Error listing weather alerts: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Could not retrieve weather alerts."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@weather_bp.route("/alerts/sync", methods=["POST"])
+def sync_weather_alerts_endpoint():
+    """
+    Synchronize weather risk alerts from WeatherAPI forecasts across the farmer's registered
+    farms and crops, updating Notification Center and dispatching Web Push when subscribed & permitted.
+    Endpoint: POST /api/weather/alerts/sync?farm_id=<optional>&refresh=<optional_bool>
+    """
+    user_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    data = request.get_json(silent=True) or {}
+    raw_farm_id = request.args.get("farm_id", str(data.get("farm_id") or "")).strip()
+    requested_farm_id = None
+    if raw_farm_id:
+        try:
+            requested_farm_id = int(raw_farm_id)
+            if requested_farm_id <= 0:
+                raise ValueError()
+        except ValueError:
+            return jsonify({"status": "error", "message": "Invalid farm_id parameter."}), 400
+
+    bypass_cache = (
+        request.args.get("refresh", "").strip().lower() in ("1", "true", "yes")
+        or bool(data.get("refresh", False))
+    )
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        if requested_farm_id is not None:
+            cursor.execute("SELECT id FROM farms WHERE id = %s AND user_id = %s", (requested_farm_id, user_id))
+            if not cursor.fetchone():
+                return jsonify({"status": "error", "error_code": "FARM_NOT_FOUND", "message": "Farm not found or access denied."}), 404
+
+        sync_res = sync_weather_alerts_for_user(
+            connection,
+            cursor,
+            user_id,
+            farm_id=requested_farm_id,
+            use_cache=not bypass_cache,
+            dispatch_push_fn=_dispatch_push_to_user,
+        )
+        summary = get_weather_alerts_summary(cursor, user_id, farm_id=requested_farm_id, status_filter="all")
+
+        return jsonify({
+            "status": "success",
+            "sync_result": sync_res,
+            "counts": summary["counts"],
+            "alerts": summary["alerts"],
+            "push_delivery": sync_res.get("push_delivery"),
+        }), 200
+    except Exception as e:
+        print(f"Error syncing weather alerts: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to sync weather alerts right now."}), 500
     finally:
         if cursor:
             cursor.close()
