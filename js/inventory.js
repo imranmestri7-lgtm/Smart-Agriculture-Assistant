@@ -13,6 +13,18 @@
     let contextCrops = [];
     let isSubmitting = false;
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     // Filters
     const filters = {
         category: "all",
@@ -122,7 +134,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (farmRes.ok) {
-                const farmData = await farmRes.json();
+                const farmData = await parseJsonSafe(farmRes);
                 contextFarms = farmData.farms || farmData.data || [];
                 populateFarmDropdowns();
             }
@@ -132,7 +144,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (cropRes.ok) {
-                const cropData = await cropRes.json();
+                const cropData = await parseJsonSafe(cropRes);
                 contextCrops = cropData.crops || cropData.data || [];
                 populateCropDropdowns();
             }
@@ -210,7 +222,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 inventorySummary = data.summary || data.data || {};
                 renderSummaryKPIs(inventorySummary);
                 renderRecentMovements(inventorySummary.recent_movements || []);
@@ -233,7 +245,7 @@
             });
 
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 inventoryItems = data.items || data.data || [];
                 renderInventoryTable(inventoryItems);
                 populateItemDropdownForMovements();
@@ -734,7 +746,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 const movements = data.movements || data.data || [];
 
                 if (movements.length === 0) {
@@ -833,7 +845,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok) {
                 closeAllInventoryModals();
                 await refreshInventoryData();
@@ -917,7 +929,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok) {
                 closeAllInventoryModals();
                 await refreshInventoryData();
@@ -953,7 +965,7 @@
             if (res.ok) {
                 await refreshInventoryData();
             } else {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 alert(data.message || t("alert_delete_failed", "Failed to delete item."));
             }
         } catch (e) {

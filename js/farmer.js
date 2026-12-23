@@ -315,11 +315,17 @@ function loadChatHistory() {
             "Authorization": `Bearer ${token}`
         }
     })
-    .then(function (res) {
+    .then(async function (res) {
+        const data = window.safeParseJsonResponse
+            ? await window.safeParseJsonResponse(res)
+            : await res.text().then(function (t) {
+                try { return t ? JSON.parse(t) : {}; }
+                catch { return { status: "error", non_json: true, message: `HTTP error ${res.status}` }; }
+            });
         if (!res.ok) {
-            throw new Error(`HTTP error ${res.status}`);
+            throw new Error(data.message || `HTTP error ${res.status}`);
         }
-        return res.json();
+        return data;
     })
     .then(function (data) {
         if (data.status === "success" && Array.isArray(data.history) && data.history.length > 0) {
@@ -419,8 +425,13 @@ if (clearChatBtn) {
                 "Authorization": `Bearer ${token}`
             }
         })
-        .then(function (res) {
-            return res.json().catch(function () { return {}; });
+        .then(async function (res) {
+            const data = window.safeParseJsonResponse
+                ? await window.safeParseJsonResponse(res)
+                : await res.text().then(function (t) {
+                    try { return t ? JSON.parse(t) : {}; } catch { return {}; }
+                });
+            return data;
         })
         .then(function (data) {
             clearChatBtn.disabled = false;
@@ -709,9 +720,12 @@ function sendMessage() {
 
     requestPromise
         .then(async function (response) {
-            const data = await response.json().catch(function () {
-                return {};
-            });
+            const data = window.safeParseJsonResponse
+                ? await window.safeParseJsonResponse(response)
+                : await response.text().then(function (t) {
+                    try { return t ? JSON.parse(t) : {}; }
+                    catch { return { status: "error", non_json: true, message: `Server returned HTTP ${response.status} instead of JSON.` }; }
+                });
 
             if (!response.ok) {
                 throw new Error(

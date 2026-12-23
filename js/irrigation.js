@@ -14,6 +14,18 @@
  */
 
 document.addEventListener("DOMContentLoaded", function () {
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     const form = document.getElementById("irrigationForm");
     const checkBtn = document.getElementById("checkIrrigationButton");
     const resetBtn = document.getElementById("resetIrrigationButton");
@@ -144,7 +156,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 const res = await fetch(url, {
                     headers: { "Authorization": `Bearer ${token}` }
                 });
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success" && data.has_sensor_data) {
                     if (soilMoistureInput) soilMoistureInput.value = data.soil_moisture;
                     if (iotNotice) {
@@ -182,7 +194,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
             try {
                 const res = await fetch(`/api/irrigation/weather-preview?location=${encodeURIComponent(targetLoc)}`);
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
 
                 if (res.ok && data.status === "success" && data.weather) {
                     const w = data.weather;
@@ -221,7 +233,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const headers = {};
             if (token) headers["Authorization"] = `Bearer ${token}`;
             const res = await fetch("/api/irrigation/context-crops", { headers });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (res.ok && data.status === "success") {
                 const userCrops = data.user_crops || [];
@@ -399,7 +411,7 @@ document.addEventListener("DOMContentLoaded", function () {
                     body: JSON.stringify(payload)
                 });
 
-                const data = await response.json();
+                const data = await parseJsonSafe(response);
 
                 if (!response.ok || data.status !== "success") {
                     const errorMsg = data.message || "Failed to analyze irrigation requirements.";
@@ -707,7 +719,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const statsRes = await fetch("/api/irrigation/stats", {
                 headers: { "Authorization": `Bearer ${token}` }
             });
-            const statsData = await statsRes.json();
+            const statsData = await parseJsonSafe(statsRes);
             if (statsRes.ok && statsData.status === "success" && statsData.stats) {
                 const s = statsData.stats;
                 if (statTotalChecks) statTotalChecks.textContent = s.total_checks;
@@ -725,7 +737,7 @@ document.addEventListener("DOMContentLoaded", function () {
             const histRes = await fetch("/api/irrigation/history?limit=15", {
                 headers: { "Authorization": `Bearer ${token}` }
             });
-            const histData = await histRes.json();
+            const histData = await parseJsonSafe(histRes);
             if (historyLoading) historyLoading.style.display = "none";
 
             if (histRes.ok && histData.status === "success" && Array.isArray(histData.history)) {

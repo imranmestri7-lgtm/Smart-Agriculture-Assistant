@@ -24,6 +24,18 @@
         return defaultText;
     }
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     // State
     let currentSensors = [];
     let activeHistorySensorId = null;
@@ -37,7 +49,7 @@
         try {
             const res = await fetch(`${API_BASE}/overview`, { headers: getAuthHeaders() });
             if (!res.ok) return;
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status !== "success") return;
 
             renderOverviewSummary(data.summary);
@@ -126,7 +138,7 @@
         try {
             const res = await fetch(`${API_BASE}/sensors`, { headers: getAuthHeaders() });
             if (!res.ok) return;
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             currentSensors = data.sensors || [];
 
             updateHistorySensorDropdown(currentSensors);
@@ -252,7 +264,7 @@
                 method: "POST",
                 headers: getAuthHeaders()
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success") {
                 showDeviceKeyModal(data.device_id, data.device_key);
             } else {
@@ -270,7 +282,7 @@
                 method: "DELETE",
                 headers: getAuthHeaders()
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success") {
                 await loadSensorsList();
                 await loadIoTOverview();
@@ -321,7 +333,7 @@
 
         try {
             const res = await fetch("/api/farms", { headers: getAuthHeaders() });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             const farms = data.farms || [];
 
             farmSelect.innerHTML = '<option value="">-- Select Farm --</option>' +
@@ -336,7 +348,7 @@
                     }
                     try {
                         const cres = await fetch(`/api/crops?farm_id=${fid}`, { headers: getAuthHeaders() });
-                        const cdata = await cres.json();
+                        const cdata = await parseJsonSafe(cres);
                         const crops = cdata.crops || [];
                         cropSelect.innerHTML = '<option value="">-- Optional: Assign Crop --</option>' +
                             crops.map(c => `<option value="${c.id}">${escapeHtml(c.crop_name)} (${c.variety || 'Standard'})</option>`).join("");
@@ -376,7 +388,7 @@
                 headers: getAuthHeaders(),
                 body: JSON.stringify(payload)
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (data.status === "success") {
                 closeAllModals();
@@ -449,7 +461,7 @@
                         method: "DELETE",
                         headers: getAuthHeaders()
                     });
-                    const data = await res.json();
+                    const data = await parseJsonSafe(res);
                     if (data.status === "success") {
                         alert(data.message);
                         closeAllModals();
@@ -511,7 +523,7 @@
                 headers: getAuthHeaders(),
                 body: JSON.stringify({ value: val })
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
 
             if (data.status === "success") {
                 closeAllModals();
@@ -577,7 +589,7 @@
         try {
             const res = await fetch(url, { headers: getAuthHeaders() });
             if (!res.ok) return;
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status !== "success") return;
 
             renderHistoryStats(data.stats);
@@ -749,7 +761,7 @@
                 if (farmId) url += `farm_id=${encodeURIComponent(farmId)}`;
                 const res = await fetch(url, { headers: getAuthHeaders() });
                 if (!res.ok) return null;
-                return await res.json();
+                return await parseJsonSafe(res);
             } catch (err) {
                 console.error("Irrigation sync error:", err);
                 return null;

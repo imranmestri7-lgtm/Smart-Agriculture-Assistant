@@ -21,6 +21,18 @@
     let selectedRecCompatibility = "all";
     let currentDetailCrop = null;
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     // Crop Calendar State (Phase 3 Part 1)
     let calView = "month"; // 'month' | 'week'
     const todayObj = new Date();
@@ -103,7 +115,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     contextFarms = data.farms || [];
                     contextCrops = data.crops || [];
@@ -192,7 +204,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     summaryData = data.summary;
                     console.log("[loadSummary] Summary total_plans:", summaryData ? summaryData.total_plans : "none");
@@ -248,7 +260,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     upcomingPlans = data.plans || data.upcoming_plans || [];
                     renderUpcomingDashboardUI(upcomingPlans);
@@ -348,7 +360,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     cropPlans = data.plans || [];
                     console.log("[loadCropPlans] Loaded plans count:", cropPlans.length, "names:", cropPlans.map(p => p.crop_name).join(", "));
@@ -553,7 +565,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success" && data.plan) {
                     populateModalForm(data.plan);
                 }
@@ -662,7 +674,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             console.log("[handleFormSubmit] Response for", payload.crop_name, ": status =", res.status, "data =", data);
             if (res.ok && data.status === "success") {
                 showToast(isEdit ? t("plan_updated_success", "Crop plan updated successfully!") : t("plan_created_success", "Crop plan created successfully!"), "success");
@@ -700,7 +712,7 @@
                 method: "DELETE",
                 headers: { "Authorization": `Bearer ${token}` }
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok && data.status === "success") {
                 showToast(t("plan_deleted_success", "Crop plan deleted successfully!"), "success");
                 await Promise.all([loadCropPlans(), loadUpcomingPlans(), loadSummary(), loadRotationAnalysis(), loadRecommendations(), loadCropCalendar(), loadCropReminders()]);
@@ -736,7 +748,7 @@
             });
 
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success" && Array.isArray(data.farm_analyses)) {
                     rotationAnalyses = data.farm_analyses;
                     renderRotationUI(rotationAnalyses);
@@ -1000,7 +1012,7 @@
                 console.warn("Session expired fetching recommendations");
                 return;
             }
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success") {
                 recommendationContext = data.farm_context || null;
                 allRecommendations = data.recommendations || [];
@@ -1499,7 +1511,7 @@
                 console.warn("Session expired fetching crop calendar");
                 return;
             }
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success") {
                 calData = data;
                 renderCropCalendarUI();
@@ -1926,7 +1938,7 @@
                     headers: { "Authorization": `Bearer ${token}` }
                 });
                 if (res.ok) {
-                    const data = await res.json();
+                    const data = await parseJsonSafe(res);
                     if (data.status === "success" && data.plan) {
                         plan = data.plan;
                     }
@@ -2085,7 +2097,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     remindersData = data.reminders || [];
                     reminderCounts = data.counts || reminderCounts;
@@ -2263,7 +2275,7 @@
             });
 
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 showToast(data.message || `Reminder marked as ${newStatus}.`, "success");
                 // Synchronize both reminders and calendar
                 await Promise.all([
@@ -2297,7 +2309,7 @@
             });
 
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 showToast(data.message || "Added to Farm Activities!", "success");
             } else {
                 showToast("Failed to add to activities", "error");
@@ -2319,7 +2331,7 @@
                     headers: { "Authorization": `Bearer ${token}` }
                 });
                 if (res.ok) {
-                    const data = await res.json();
+                    const data = await parseJsonSafe(res);
                     if (data.settings) {
                         const s = data.settings;
                         const sowDays = s.sowing_lead_days || [7, 1, 0];

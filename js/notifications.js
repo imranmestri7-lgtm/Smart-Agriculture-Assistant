@@ -22,6 +22,18 @@
         return fallback || key;
     }
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     function escapeHtml(text) {
         if (!text) return "";
         return String(text)
@@ -78,7 +90,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(data.unread_count);
             }
         } catch (e) {
@@ -116,7 +128,7 @@
 
             if (resp.status === 401) return;
 
-            const data = await resp.json();
+            const data = await parseJsonSafe(resp);
             if (data.status === "success") {
                 cachedNotifications = data.notifications || [];
                 updateBadges(data.unread_count);
@@ -249,7 +261,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(data.unread_count);
 
                 const card = document.getElementById(`notifCard-${id}`);
@@ -298,7 +310,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(data.unread_count);
 
                 const card = document.getElementById(`notifCard-${id}`);
@@ -347,7 +359,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(data.unread_count);
                 loadNotifications();
                 window.dispatchEvent(new CustomEvent("notificationsUpdated"));
@@ -371,7 +383,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(data.unread_count);
 
                 const card = document.getElementById(`notifCard-${id}`);
@@ -405,7 +417,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 updateBadges(0);
                 renderNotifications([]);
                 window.dispatchEvent(new CustomEvent("notificationsUpdated"));
@@ -481,7 +493,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 const payload = data.push_payload || {
                     title: "🌱 AgriSmart Alert",
                     body: "Smart Farm Notification test received successfully!",
@@ -539,7 +551,7 @@
             });
 
             if (resp.ok) {
-                const data = await resp.json();
+                const data = await parseJsonSafe(resp);
                 const p = data.preferences || {};
 
                 const cropCheck = document.getElementById("prefCropReminders");

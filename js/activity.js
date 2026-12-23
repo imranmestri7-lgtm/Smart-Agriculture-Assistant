@@ -16,6 +16,18 @@
     let contextCrops = [];
     let contextFarms = [];
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     // Category Icon Map
     const CATEGORY_ICONS = {
         "Land preparation": "🚜",
@@ -70,7 +82,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     contextCrops = data.crops || [];
                     contextFarms = data.farms || [];
@@ -129,7 +141,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success" && data.summary) {
                 const s = data.summary;
                 const todayEl = document.getElementById("kpiTodayActivities");
@@ -176,7 +188,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (data.status === "success" && Array.isArray(data.suggestions)) {
                 const suggestions = data.suggestions;
                 if (countBadge) countBadge.textContent = suggestions.length;
@@ -257,7 +269,7 @@
             });
             if (!res.ok) return;
 
-            calendarData = await res.json();
+            calendarData = await parseJsonSafe(res);
             renderCalendar();
             renderSelectedDayAgenda();
         } catch (e) {
@@ -467,7 +479,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             const activities = data.activities || [];
 
             if (activities.length === 0) {
@@ -658,7 +670,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok && data.status === "success") {
                 closeActivityModal();
                 selectedDateStr = scheduled_date;
@@ -688,7 +700,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             const act = data.activity;
             if (!act) return;
 
@@ -824,7 +836,7 @@
                 selectedDateStr = new_date;
                 await refreshAllViews();
             } else {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 alert(data.message || t("err_postpone_activity", "Could not postpone activity."));
             }
         } catch (err) {

@@ -56,7 +56,20 @@
             console.warn("Authentication required or expired.");
             return null;
         }
-        return await res.json();
+        if (window.safeParseJsonResponse) {
+            return await window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return {
+                status: "error",
+                non_json: true,
+                http_status: res.status,
+                message: `Server returned HTTP ${res.status} instead of JSON.`
+            };
+        }
     }
 
     // =========================================================================

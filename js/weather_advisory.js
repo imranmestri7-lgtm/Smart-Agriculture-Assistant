@@ -26,6 +26,23 @@
         return fallback || key;
     }
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return {
+                status: "error",
+                non_json: true,
+                http_status: res.status,
+                message: `Server returned HTTP ${res.status} instead of JSON.`
+            };
+        }
+    }
+
     function escapeHtml(text) {
         if (text === null || text === undefined) return "";
         return String(text)
@@ -847,7 +864,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const alertData = await res.json();
+                const alertData = await parseJsonSafe(res);
                 lastAdvisoryPayload.weather_alerts_summary = {
                     counts: alertData.counts,
                     alerts: alertData.alerts
@@ -918,7 +935,17 @@
                 cache: "no-store",
                 headers: { "Authorization": `Bearer ${token}` }
             });
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
+
+            if (!res.ok && data && data.non_json) {
+                lastAdvisoryPayload = {
+                    weather_available: false,
+                    error_code: "HTTP_ERROR",
+                    message: data.message
+                };
+                renderUnavailableState(lastAdvisoryPayload);
+                return;
+            }
 
             if (res.status === 404 && targetFarmId && data && data.error_code === "FARM_NOT_FOUND") {
                 localStorage.removeItem(SELECTED_FARM_STORAGE_KEY);

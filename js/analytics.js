@@ -51,6 +51,18 @@
     /**
      * Load farm and crop options into filter selects
      */
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     async function loadFilterOptions() {
         const token = getAuthToken();
         if (!token) return;
@@ -64,7 +76,7 @@
             });
 
             if (!resp.ok) return;
-            const data = await resp.json();
+            const data = await parseJsonSafe(resp);
 
             if (data.status === "success") {
                 const currentFarmVal = farmSelect ? farmSelect.value : "";
@@ -133,7 +145,7 @@
                 return;
             }
 
-            const data = await resp.json();
+            const data = await parseJsonSafe(resp);
             if (data.status === "success") {
                 latestAnalyticsData = data;
                 renderAnalytics(data);

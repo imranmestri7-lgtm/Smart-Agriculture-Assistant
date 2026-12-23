@@ -247,7 +247,12 @@ registerForm.addEventListener(
 
 
                 const data =
-                    await response.json();
+                    await (window.safeParseJsonResponse
+                        ? window.safeParseJsonResponse(response)
+                        : response.text().then((t) => {
+                            try { return t ? JSON.parse(t) : {}; }
+                            catch { return { status: "error", non_json: true, message: `Server returned HTTP ${response.status} instead of JSON.` }; }
+                        }));
 
 
                 if (!response.ok) {
@@ -399,7 +404,12 @@ registerForm.addEventListener(
 
 
             const data =
-                await response.json();
+                await (window.safeParseJsonResponse
+                    ? window.safeParseJsonResponse(response)
+                    : response.text().then((t) => {
+                        try { return t ? JSON.parse(t) : {}; }
+                        catch { return { status: "error", non_json: true, message: `Server returned HTTP ${response.status} instead of JSON.` }; }
+                    }));
 
 
             if (!response.ok) {

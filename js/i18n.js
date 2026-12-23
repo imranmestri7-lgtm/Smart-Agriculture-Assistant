@@ -5031,6 +5031,64 @@ function applyTranslations(container = document) {
   }
 }
 
+async function parseJsonResponse(response) {
+  if (!response) {
+    return {
+      status: 'error',
+      non_json: true,
+      http_status: 0,
+      message: 'No response received from server.'
+    };
+  }
+
+  const contentType = (response.headers && response.headers.get('content-type')) || '';
+  let rawText = '';
+  try {
+    rawText = await response.text();
+  } catch (readErr) {
+    return {
+      status: 'error',
+      non_json: true,
+      http_status: response.status || 0,
+      message: `Unable to read server response (HTTP ${response.status || 0}).`
+    };
+  }
+
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    if (response.ok) return {};
+    return {
+      status: 'error',
+      non_json: true,
+      http_status: response.status,
+      message: `Server returned empty response (HTTP ${response.status}${response.statusText ? ' ' + response.statusText : ''}).`
+    };
+  }
+
+  try {
+    return JSON.parse(trimmed);
+  } catch (parseErr) {
+    const plainSnippet = trimmed.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160);
+    console.error('[AgriSmart] Non-JSON API response received:', {
+      url: response.url || '',
+      status: response.status,
+      contentType,
+      preview: plainSnippet
+    });
+    return {
+      status: 'error',
+      non_json: true,
+      http_status: response.status,
+      raw_preview: plainSnippet,
+      message: `Server returned HTTP ${response.status}${plainSnippet ? ' (' + plainSnippet + ')' : ''} instead of JSON.`
+    };
+  }
+}
+
+window.AgriSmart = window.AgriSmart || {};
+window.AgriSmart.parseJsonResponse = parseJsonResponse;
+window.safeParseJsonResponse = parseJsonResponse;
+
 window.i18n = {
   t,
   setLang: setCurrentLang,
@@ -5038,7 +5096,8 @@ window.i18n = {
   getLang: getCurrentLang,
   formatNumber,
   formatDate,
-  formatRelativeTime
+  formatRelativeTime,
+  parseJsonResponse
 };
 
 document.addEventListener('DOMContentLoaded', () => {

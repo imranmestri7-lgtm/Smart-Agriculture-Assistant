@@ -48,6 +48,23 @@ function escapeHtml(text) {
         .replace(/'/g, "&#039;");
 }
 
+async function parseJsonSafe(res) {
+    if (window.safeParseJsonResponse) {
+        return window.safeParseJsonResponse(res);
+    }
+    const txt = await res.text();
+    try {
+        return txt ? JSON.parse(txt) : {};
+    } catch {
+        return {
+            status: "error",
+            non_json: true,
+            http_status: res.status,
+            message: `Server returned HTTP ${res.status} instead of JSON.`
+        };
+    }
+}
+
 // =====================================================
 // CREATE RESULT SECTION
 // =====================================================
@@ -887,7 +904,7 @@ window.addEventListener("languageChanged", async function () {
                     headers: { "X-Language": lang }
                 });
                 if (resp.ok) {
-                    const infoData = await resp.json();
+                    const infoData = await parseJsonSafe(resp);
                     if (infoData.status === "success" && infoData.knowledge) {
                         lastPredictionData.knowledge = infoData.knowledge;
                         if (infoData.knowledge.display_name) {
@@ -958,7 +975,7 @@ if (farmerQuestionsForm) {
                 })
             });
 
-            const result = await response.json();
+            const result = await parseJsonSafe(response);
 
             if (!response.ok || result.status !== "success") {
                 throw new Error(
@@ -1095,7 +1112,7 @@ if (analyzeButton) {
             let data;
 
             try {
-                data = await response.json();
+                data = await parseJsonSafe(response);
             } catch {
                 throw new Error(t("msg_invalid_backend_response", "The backend returned an invalid response."));
             }
@@ -1309,7 +1326,7 @@ async function loadDiagnosisHistory() {
 
         let data;
         try {
-            data = await response.json();
+            data = await parseJsonSafe(response);
         } catch {
             throw new Error("The server returned an invalid response.");
         }
@@ -1428,6 +1445,23 @@ function escapeHtml(text) {
         .replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;")
         .replace(/'/g, "&#039;");
+}
+
+async function parseJsonSafe(res) {
+    if (window.safeParseJsonResponse) {
+        return window.safeParseJsonResponse(res);
+    }
+    const txt = await res.text();
+    try {
+        return txt ? JSON.parse(txt) : {};
+    } catch {
+        return {
+            status: "error",
+            non_json: true,
+            http_status: res.status,
+            message: `Server returned HTTP ${res.status} instead of JSON.`
+        };
+    }
 }
 
 const refreshHistoryButton = document.getElementById("refreshDiagnosisHistory");

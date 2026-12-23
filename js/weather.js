@@ -22,6 +22,23 @@ function t(key, fallback) {
     return fallback || key;
 }
 
+async function parseWeatherJsonSafe(res) {
+    if (window.safeParseJsonResponse) {
+        return window.safeParseJsonResponse(res);
+    }
+    const txt = await res.text();
+    try {
+        return txt ? JSON.parse(txt) : {};
+    } catch {
+        return {
+            status: "error",
+            non_json: true,
+            http_status: res.status,
+            message: `Server returned HTTP ${res.status} instead of JSON.`
+        };
+    }
+}
+
 
 // ========================================
 // LOCATION SUGGESTIONS
@@ -56,7 +73,7 @@ locationInput.addEventListener("input", function () {
                 return;
             }
 
-            const indiaLocations = await response.json();
+            const indiaLocations = await parseWeatherJsonSafe(response);
 
             suggestionsBox.innerHTML = "";
 
@@ -171,7 +188,7 @@ async function searchLocation() {
 
         let response = await fetch(url);
 
-        let data = await response.json();
+        let data = await parseWeatherJsonSafe(response);
 
 
         // If response is not ok

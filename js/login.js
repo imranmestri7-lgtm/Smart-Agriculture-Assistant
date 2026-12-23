@@ -1,5 +1,22 @@
 const API_URL = "/api/auth";
 
+async function parseJsonSafe(res) {
+    if (window.safeParseJsonResponse) {
+        return window.safeParseJsonResponse(res);
+    }
+    const txt = await res.text();
+    try {
+        return txt ? JSON.parse(txt) : {};
+    } catch {
+        return {
+            status: "error",
+            non_json: true,
+            http_status: res.status,
+            message: `Server returned HTTP ${res.status} instead of JSON.`
+        };
+    }
+}
+
 const phoneOption = document.getElementById("phoneOption");
 const emailOption = document.getElementById("emailOption");
 
@@ -120,7 +137,7 @@ sendOtpBtn.addEventListener("click", async () => {
             }
         );
 
-        const data = await response.json();
+        const data = await parseJsonSafe(response);
 
         if (!response.ok) {
             throw new Error(
@@ -213,7 +230,7 @@ phoneLoginForm.addEventListener("submit", async (event) => {
             }
         );
 
-        const data = await response.json();
+        const data = await parseJsonSafe(response);
 
         if (!response.ok) {
             throw new Error(
@@ -324,7 +341,7 @@ emailLoginForm.addEventListener("submit", async (event) => {
             }
         );
 
-        const data = await response.json();
+        const data = await parseJsonSafe(response);
 
         if (!response.ok) {
             throw new Error(

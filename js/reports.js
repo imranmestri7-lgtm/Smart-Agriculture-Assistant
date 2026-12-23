@@ -31,6 +31,18 @@
         return localStorage.getItem('token') || localStorage.getItem('authToken') || '';
     }
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: 'error', non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     // Helper: Headers
     function getHeaders() {
         const token = getToken();
@@ -362,7 +374,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             state.farms = data.farms || [];
@@ -502,7 +514,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -641,7 +653,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -759,7 +771,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -935,7 +947,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1042,7 +1054,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1221,7 +1233,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1283,7 +1295,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1403,7 +1415,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1572,7 +1584,7 @@
             });
             if (!res.ok) return;
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (!data.success) return;
 
             updateDateRangeLabel(data.date_range);
@@ -1840,7 +1852,7 @@
             if (!res.ok) {
                 let errText = t('lbl_export_failed', 'Failed to export report. Please try again.');
                 try {
-                    const errJson = await res.json();
+                    const errJson = await parseJsonSafe(res);
                     if (errJson && errJson.message) errText = errJson.message;
                 } catch (e) { }
                 showExportToast(errText, 'error');

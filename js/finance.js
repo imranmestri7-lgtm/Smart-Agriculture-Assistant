@@ -27,6 +27,18 @@
         return localStorage.getItem("agriSmartToken") || localStorage.getItem("token") || "";
     }
 
+    async function parseJsonSafe(res) {
+        if (window.safeParseJsonResponse) {
+            return window.safeParseJsonResponse(res);
+        }
+        const txt = await res.text();
+        try {
+            return txt ? JSON.parse(txt) : {};
+        } catch {
+            return { status: "error", non_json: true, http_status: res.status, message: `Server returned HTTP ${res.status} instead of JSON.` };
+        }
+    }
+
     function t(key, fallback) {
         if (window.i18n && typeof window.i18n.t === "function") {
             const val = window.i18n.t(key);
@@ -62,7 +74,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     contextData = data;
                     populateDropdowns();
@@ -150,7 +162,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     summaryData = data;
                     renderSummary(data);
@@ -424,7 +436,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     cachedExpenses = data.expenses || [];
                     renderExpensesTable(cachedExpenses);
@@ -515,7 +527,7 @@
                 headers: { "Authorization": `Bearer ${token}` }
             });
             if (res.ok) {
-                const data = await res.json();
+                const data = await parseJsonSafe(res);
                 if (data.status === "success") {
                     cachedHarvests = data.harvests || [];
                     renderHarvestsTable(cachedHarvests);
@@ -671,7 +683,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok && data.status === "success") {
                 closeExpenseModal();
                 loadFinancialSummary();
@@ -825,7 +837,7 @@
                 body: JSON.stringify(payload)
             });
 
-            const data = await res.json();
+            const data = await parseJsonSafe(res);
             if (res.ok && data.status === "success") {
                 closeHarvestModal();
                 loadFinancialSummary();
