@@ -11,8 +11,10 @@ Configured with production-ready security controls:
 
 import os
 import secrets
+import sys
 from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
+from werkzeug.exceptions import HTTPException
 
 try:
     import mysql.connector
@@ -100,12 +102,28 @@ def apply_security_headers(response):
 # CENTRALIZED ERROR HANDLERS
 # =========================================================================
 
-@app.errorhandler(413)
-def payload_too_large(error):
+@app.errorhandler(400)
+def bad_request_handler(error):
     return jsonify({
         "status": "error",
-        "message": "Request payload exceeds maximum allowed size (16 MB)."
-    }), 413
+        "message": getattr(error, "description", None) or "Invalid request."
+    }), 400
+
+
+@app.errorhandler(401)
+def unauthorized_handler(error):
+    return jsonify({
+        "status": "error",
+        "message": "Authentication required. Please log in again."
+    }), 401
+
+
+@app.errorhandler(403)
+def forbidden_handler(error):
+    return jsonify({
+        "status": "error",
+        "message": getattr(error, "description", None) or "Access denied."
+    }), 403
 
 
 @app.errorhandler(404)
@@ -116,6 +134,30 @@ def not_found_handler(error):
     }), 404
 
 
+@app.errorhandler(405)
+def method_not_allowed_handler(error):
+    return jsonify({
+        "status": "error",
+        "message": "HTTP method is not allowed for this endpoint."
+    }), 405
+
+
+@app.errorhandler(413)
+def payload_too_large(error):
+    return jsonify({
+        "status": "error",
+        "message": "Request payload exceeds maximum allowed size (16 MB)."
+    }), 413
+
+
+@app.errorhandler(429)
+def rate_limit_handler(error):
+    return jsonify({
+        "status": "error",
+        "message": getattr(error, "description", None) or "Too many requests. Please try again shortly."
+    }), 429
+
+
 @app.errorhandler(500)
 def server_error_handler(error):
     # Log internal error but do not leak details to clients
@@ -123,6 +165,15 @@ def server_error_handler(error):
         "status": "error",
         "message": "An internal server error occurred. Please try again later."
     }), 500
+
+
+@app.errorhandler(HTTPException)
+def generic_http_exception_handler(error):
+    status_code = error.code or 500
+    return jsonify({
+        "status": "error",
+        "message": error.description or error.name or "HTTP request failed."
+    }), status_code
 
 
 # =========================================================================
@@ -272,5 +323,12 @@ def serve_frontend(filename):
 
 if __name__ == "__main__":
     debug_env = os.getenv("FLASK_DEBUG", "false").lower() in ("true", "1", "t")
+    server_host = os.getenv("FLASK_HOST", "0.0.0.0")
     server_port = int(os.getenv("PORT", os.getenv("FLASK_PORT", 5000)))
-    app.run(host="0.0.0.0", port=server_port, debug=debug_env)
+    if sys.platform == "darwin" and server_port == 5000:
+        print(
+            "[AgriSmart] Note: macOS AirPlay Receiver uses port 5000 by default. "
+            "If http://localhost:5000 returns 403 Forbidden, open http://127.0.0.1:5000, "
+            "run with PORT=5001, or disable AirPlay Receiver in System Settings."
+        )
+    app.run(host=server_host, port=server_port, debug=debug_env)

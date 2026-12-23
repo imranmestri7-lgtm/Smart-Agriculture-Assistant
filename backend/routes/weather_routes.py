@@ -77,8 +77,17 @@ def search_locations():
                 "message": "Weather provider rate limit reached. Please try again shortly."
             }), 429
 
+        if response.status_code in (401, 403):
+            return jsonify({
+                "status": "error",
+                "message": "Weather provider rejected the request. Check server weather API credentials."
+            }), response.status_code
+
         if not response.ok:
-            return jsonify([]), response.status_code
+            return jsonify({
+                "status": "error",
+                "message": "Unable to fetch location suggestions right now."
+            }), response.status_code
 
         locations = response.json()
 
