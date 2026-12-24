@@ -40,6 +40,7 @@ from routes.activity_routes import activity_bp
 from routes.inventory_routes import inventory_bp
 from routes.report_routes import reports_bp
 from routes.crop_plan_routes import crop_plan_bp
+from routes.soil_health_routes import soil_health_bp
 
 app = Flask(__name__)
 
@@ -72,6 +73,7 @@ app.register_blueprint(activity_bp)
 app.register_blueprint(inventory_bp)
 app.register_blueprint(reports_bp)
 app.register_blueprint(crop_plan_bp)
+app.register_blueprint(soil_health_bp)
 
 
 # =========================================================================
