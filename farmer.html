@@ -597,6 +597,39 @@
                 </a>
 
 
+                <!-- SMART SOIL HEALTH DASHBOARD (FEATURE UPGRADE 11 - PHASE 1) -->
+
+                <a href="#soilHealthSection" class="dashboard-card" id="soilHealthDashboardCard">
+
+                    <div class="dashboard-card-icon" style="background: rgba(180, 83, 9, 0.12); color: #b45309;">
+                        🧪
+                    </div>
+
+                    <div class="dashboard-card-content">
+
+                        <div class="card-title-row">
+
+                            <h3 data-i18n="soil_card_title">
+                                Soil Health &amp; Lab Tests
+                            </h3>
+
+                            <span class="notification-card-badge" id="cardSoilHealthBadge" style="display:none; background:#b45309; color:#fff;">0</span>
+
+                        </div>
+
+                        <p data-i18n="soil_card_desc">
+                            Record laboratory soil test reports (pH, N, P, K, OC, EC) and track soil parameters by farm.
+                        </p>
+
+                        <span class="card-link" data-i18n="soil_card_link">
+                            Manage Soil Tests →
+                        </span>
+
+                    </div>
+
+                </a>
+
+
                 <!-- FARMER ASSISTANT -->
 
                 <a href="#assistant" class="dashboard-card">
@@ -3072,6 +3105,116 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
 
 
         <!-- =================================================
+             SMART SOIL HEALTH & LAB RECORDS (FEATURE UPGRADE 11 - PHASE 1)
+        ================================================== -->
+
+        <section class="soil-health-section" id="soilHealthSection">
+            <div class="soil-health-header">
+                <div class="section-title-wrap">
+                    <span class="dashboard-label" data-i18n="badge_soil_health">SOIL LAB RECORDS</span>
+                    <h2 data-i18n="soil_health_heading">Soil Health &amp; Lab Test Records</h2>
+                    <p data-i18n="soil_health_subheading">Record and track your laboratory soil test results including pH, NPK nutrients, organic carbon, and EC across farms.</p>
+                </div>
+                <div class="soil-header-actions">
+                    <button type="button" class="btn-farm-action btn-add-soil" id="btnAddSoilTestRecord" data-i18n="btn_add_soil_test">➕ Add Soil Test Record</button>
+                </div>
+            </div>
+
+            <!-- SUMMARY KPIS -->
+            <div class="plan-summary-grid soil-kpi-grid">
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#fef3c7; color:#b45309;">🧪</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiSoilTotalRecords">0</span>
+                        <span class="summary-label" data-i18n="kpi_soil_total_tests">Total Soil Tests</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#dcfce7; color:#15803d;">🏡</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiSoilFarmsTested">0</span>
+                        <span class="summary-label" data-i18n="kpi_soil_farms_tested">Farms Tested</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#e0f2fe; color:#0369a1;">⚖️</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiSoilLatestPh">—</span>
+                        <span class="summary-label" data-i18n="kpi_soil_latest_ph">Latest Soil pH</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#f3e8ff; color:#7e22ce;">🌿</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiSoilLatestOc">—</span>
+                        <span class="summary-label" data-i18n="kpi_soil_latest_oc">Latest Organic Carbon</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- AVERAGES NOTICE -->
+            <div class="soil-averages-banner" id="soilAveragesBanner">
+                <span>ℹ️</span>
+                <span data-i18n="lbl_soil_no_averages">Recorded nutrient averages will appear once you add soil test reports.</span>
+            </div>
+
+            <!-- FILTER TOOLBAR -->
+            <div class="inventory-toolbar-card soil-toolbar-card">
+                <div class="inventory-filters-row">
+                    <div class="filter-group">
+                        <label for="soilFilterFarm" data-i18n="lbl_filter_farm">Farm / Location</label>
+                        <select id="soilFilterFarm" class="form-control">
+                            <option value="all" data-i18n="opt_all_farms">All Farms</option>
+                        </select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="soilFilterType" data-i18n="lbl_filter_soil_type">Soil Type</label>
+                        <select id="soilFilterType" class="form-control">
+                            <option value="all" data-i18n="opt_all_soil_types">All Soil Types</option>
+                        </select>
+                    </div>
+                    <div class="filter-group soil-refresh-wrap">
+                        <button type="button" class="btn-secondary" id="btnRefreshSoilHealth" data-i18n="btn_refresh_soil">🔄 Refresh</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- INLINE STATUS / ERROR BANNER -->
+            <div id="soilHealthAlert" class="soil-alert-banner" style="display:none;" role="status"></div>
+
+            <!-- SOIL TEST HISTORY TABLE & EMPTY STATE -->
+            <div class="inventory-table-card soil-history-card">
+                <div class="table-responsive" id="soilHealthTableWrap" style="display:none;">
+                    <table class="inventory-table soil-health-table" id="soilHealthTable">
+                        <thead>
+                            <tr>
+                                <th data-i18n="th_soil_date">Testing Date</th>
+                                <th data-i18n="th_soil_farm">Farm</th>
+                                <th data-i18n="th_soil_type">Soil Type</th>
+                                <th data-i18n="th_soil_ph">Soil pH</th>
+                                <th data-i18n="th_soil_npk">N · P · K (kg/ha)</th>
+                                <th data-i18n="th_soil_oc">OC (%)</th>
+                                <th data-i18n="th_soil_ec">EC (dS/m)</th>
+                                <th data-i18n="th_soil_lab">Laboratory</th>
+                                <th data-i18n="th_actions" style="text-align:right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="soilHealthTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div id="soilHealthEmptyState" class="inventory-empty-state" style="display:flex;">
+                    <span class="empty-icon">🧪</span>
+                    <div>
+                        <strong data-i18n="soil_empty_title" style="display:block; margin-bottom:4px;">No Soil Test Records Yet</strong>
+                        <p data-i18n="soil_empty_msg">Click "Add Soil Test Record" to log your laboratory soil test results (pH, N, P, K, Organic Carbon, EC).</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- =================================================
              FARMER ASSISTANT
         ================================================== -->
 
@@ -4633,6 +4776,87 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
             </div>
         </div>
 
+        <!-- 10. ADD / EDIT SOIL TEST RECORD MODAL (FEATURE UPGRADE 11 - PHASE 1) -->
+        <div class="farm-modal-backdrop" id="soilTestModal" aria-hidden="true">
+            <div class="farm-modal-dialog" style="max-width: 640px;">
+                <div class="modal-header">
+                    <h3 id="soilModalTitle" data-i18n="modal_add_soil_title">Add Soil Test Record</h3>
+                    <button type="button" class="modal-close-btn" id="btnCloseSoilModal" aria-label="Close modal">✕</button>
+                </div>
+                <form id="soilTestForm" class="modal-form">
+                    <input type="hidden" id="soilRecordIdInput" value="">
+                    <div id="soilFormError" class="soil-form-error" style="display:none;" role="alert"></div>
+
+                    <div class="soil-form-grid">
+                        <div class="form-group">
+                            <label for="soilFarmSelect" data-i18n="lbl_soil_farm_optional">Farm (Optional)</label>
+                            <select id="soilFarmSelect" class="form-control"></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilTypeSelect" data-i18n="lbl_soil_type_req">Soil Type *</label>
+                            <select id="soilTypeSelect" class="form-control" required></select>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilTestingDateInput" data-i18n="lbl_soil_testing_date_req">Testing Date *</label>
+                            <input type="date" id="soilTestingDateInput" class="form-control" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilPhInput" data-i18n="lbl_soil_ph_req">Soil pH (0–14) *</label>
+                            <input type="number" id="soilPhInput" class="form-control" step="0.01" min="0" max="14" placeholder="e.g. 7.20" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilNitrogenInput" data-i18n="lbl_soil_n_req">Nitrogen N (kg/ha) *</label>
+                            <input type="number" id="soilNitrogenInput" class="form-control" step="0.01" min="0" max="2000" placeholder="e.g. 240" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilPhosphorusInput" data-i18n="lbl_soil_p_req">Phosphorus P (kg/ha) *</label>
+                            <input type="number" id="soilPhosphorusInput" class="form-control" step="0.01" min="0" max="1000" placeholder="e.g. 38" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilPotassiumInput" data-i18n="lbl_soil_k_req">Potassium K (kg/ha) *</label>
+                            <input type="number" id="soilPotassiumInput" class="form-control" step="0.01" min="0" max="3000" placeholder="e.g. 310" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilOrganicCarbonInput" data-i18n="lbl_soil_oc_req">Organic Carbon (%) *</label>
+                            <input type="number" id="soilOrganicCarbonInput" class="form-control" step="0.01" min="0" max="20" placeholder="e.g. 0.65" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="soilEcInput" data-i18n="lbl_soil_ec_opt">Electrical Conductivity (dS/m, Optional)</label>
+                            <input type="number" id="soilEcInput" class="form-control" step="0.01" min="0" max="30" placeholder="e.g. 0.42">
+                        </div>
+                        <div class="form-group">
+                            <label for="soilLabNameInput" data-i18n="lbl_soil_lab_opt">Laboratory Name (Optional)</label>
+                            <input type="text" id="soilLabNameInput" class="form-control" maxlength="150" placeholder="e.g. Krishi Vigyan Kendra Lab">
+                        </div>
+                    </div>
+
+                    <div class="form-group" style="margin-top: 8px;">
+                        <label for="soilNotesInput" data-i18n="lbl_soil_notes_opt">Notes (Optional)</label>
+                        <textarea id="soilNotesInput" rows="2" maxlength="1000" placeholder="Sample plot location, depth, or lab remarks..."></textarea>
+                    </div>
+
+                    <div class="modal-actions">
+                        <button type="button" class="btn-secondary modal-close-btn" id="btnCancelSoilModal" data-i18n="btn_cancel">Cancel</button>
+                        <button type="submit" class="btn-primary" id="btnSaveSoilModal" data-i18n="btn_save_soil_record">💾 Save Record</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <!-- 11. VIEW SOIL TEST RECORD DETAILS MODAL -->
+        <div class="farm-modal-backdrop" id="soilTestDetailModal" aria-hidden="true">
+            <div class="farm-modal-dialog" style="max-width: 580px;">
+                <div class="modal-header">
+                    <h3 id="soilDetailModalTitle" data-i18n="modal_view_soil_title">Soil Test Details</h3>
+                    <button type="button" class="modal-close-btn" id="btnCloseSoilDetail" aria-label="Close modal">✕</button>
+                </div>
+                <div class="modal-body" id="soilDetailBody" style="padding: 18px 20px;"></div>
+                <div class="modal-actions" style="border-top: 1px solid #e2e8f0; padding: 14px 20px;">
+                    <button type="button" class="btn-primary modal-close-btn" id="btnDismissSoilDetail" data-i18n="btn_close">Close</button>
+                </div>
+            </div>
+        </div>
+
     </main>
 
 
@@ -4647,6 +4871,7 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
     <script src="js/inventory.js"></script>
     <script src="js/reports.js"></script>
     <script src="js/crop_planning.js"></script>
+    <script src="js/soil_health.js"></script>
     <script src="js/weather_advisory.js"></script>
     <script src="js/mobile-nav.js"></script>
     <script src="js/scroll-reveal.js"></script>
