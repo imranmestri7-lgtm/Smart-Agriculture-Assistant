@@ -5,7 +5,7 @@
  * and friendly fallback to offline.html.
  */
 
-const CACHE_VERSION = 'v12';
+const CACHE_VERSION = 'v13';
 const STATIC_CACHE = `agrismart-static-${CACHE_VERSION}`;
 const PAGES_CACHE = `agrismart-pages-${CACHE_VERSION}`;
 const DATA_CACHE = `agrismart-data-${CACHE_VERSION}`;
@@ -40,6 +40,7 @@ const STATIC_ASSETS = [
     '/js/inventory.js',
     '/js/reports.js',
     '/js/crop_planning.js',
+    '/js/soil_health.js',
     '/js/weather_advisory.js',
     '/js/disease.js',
     '/js/crop.js',
@@ -77,7 +78,8 @@ const NEVER_CACHE_PATTERNS = [
     /\/api\/disease\/image\//,
     /\/api\/reports\/export\//,
     /\/api\/weather\/alerts/,
-    /\/api\/notifications\/preferences/
+    /\/api\/notifications\/preferences/,
+    /\/api\/soil-health\//
 ];
 
 // Safe read-only API endpoints eligible for network-first offline caching
