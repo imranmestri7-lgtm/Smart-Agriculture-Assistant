@@ -7,12 +7,19 @@ Soil Health Foundation Routes:
 """
 
 from datetime import date, datetime
+import json
 import math
 from flask import Blueprint, jsonify, request
 
 from config import get_db_connection
 from utils.auth_tokens import get_user_id_from_token
 from utils.seasonal_crop_advisor import normalize_soil_type, SOIL_DISPLAY_INFO
+from utils.soil_analysis_engine import (
+    CROP_NUTRIENT_PROFILES,
+    SCIENTIFIC_REFERENCES,
+    analyze_soil_record,
+    generate_crop_nutrient_recommendations,
+)
 
 soil_health_bp = Blueprint("soil_health", __name__, url_prefix="/api/soil-health")
 
@@ -659,6 +666,440 @@ def get_soil_health_summary():
     except Exception as e:
         print(f"Error computing soil health summary: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Could not compute soil health summary."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _resolve_crop_and_plan_context(cursor, farmer_id, farm_id, crop_name, explicit_stage=None, explicit_plan_id=None):
+    """
+    Look up registered active crops and crop_plans strictly owned by farmer_id to enrich
+    growth stage and seasonal plan context without fabricating missing fields.
+    """
+    crop_plan_info = None
+    resolved_stage = (explicit_stage or "").strip() or None
+    stage_source = "selected" if resolved_stage else "not_specified"
+
+    if explicit_plan_id is not None:
+        cursor.execute(
+            """
+            SELECT id, farm_id, crop_name, season, planning_year,
+                   planned_sowing_date, expected_harvest_date, status
+            FROM crop_plans
+            WHERE id = %s AND user_id = %s
+            """,
+            (explicit_plan_id, farmer_id),
+        )
+        p = cursor.fetchone()
+        if not p:
+            return None, None, None, "Selected crop plan was not found or does not belong to your account."
+        crop_plan_info = {
+            "id": p["id"],
+            "farm_id": p.get("farm_id"),
+            "crop_name": p.get("crop_name"),
+            "season": p.get("season"),
+            "planning_year": p.get("planning_year"),
+            "planned_sowing_date": p["planned_sowing_date"].strftime("%Y-%m-%d") if isinstance(p.get("planned_sowing_date"), (datetime, date)) else str(p.get("planned_sowing_date") or "")[:10],
+            "expected_harvest_date": p["expected_harvest_date"].strftime("%Y-%m-%d") if isinstance(p.get("expected_harvest_date"), (datetime, date)) else str(p.get("expected_harvest_date") or "")[:10],
+            "status": p.get("status"),
+        }
+    else:
+        # Match most relevant active crop_plan for the same crop (preferring matching farm)
+        params = [farmer_id, f"%{crop_name.strip().lower()}%"]
+        farm_clause = "AND (farm_id = %s OR farm_id IS NULL)" if farm_id else ""
+        if farm_id:
+            params.append(farm_id)
+        cursor.execute(
+            f"""
+            SELECT id, farm_id, crop_name, season, planning_year,
+                   planned_sowing_date, expected_harvest_date, status
+            FROM crop_plans
+            WHERE user_id = %s AND LOWER(crop_name) LIKE %s AND status IN ('Planned', 'In Progress')
+            {farm_clause}
+            ORDER BY CASE WHEN farm_id = %s THEN 0 ELSE 1 END, planned_sowing_date ASC
+            LIMIT 1
+            """,
+            tuple(params + ([farm_id] if farm_id else [])) if farm_id else tuple(params),
+        )
+        p = cursor.fetchone()
+        if p:
+            crop_plan_info = {
+                "id": p["id"],
+                "farm_id": p.get("farm_id"),
+                "crop_name": p.get("crop_name"),
+                "season": p.get("season"),
+                "planning_year": p.get("planning_year"),
+                "planned_sowing_date": p["planned_sowing_date"].strftime("%Y-%m-%d") if isinstance(p.get("planned_sowing_date"), (datetime, date)) else str(p.get("planned_sowing_date") or "")[:10],
+                "expected_harvest_date": p["expected_harvest_date"].strftime("%Y-%m-%d") if isinstance(p.get("expected_harvest_date"), (datetime, date)) else str(p.get("expected_harvest_date") or "")[:10],
+                "status": p.get("status"),
+            }
+
+    if not resolved_stage:
+        c_params = [farmer_id, f"%{crop_name.strip().lower()}%"]
+        c_farm_clause = "AND farm_id = %s" if farm_id else ""
+        if farm_id:
+            c_params.append(farm_id)
+        cursor.execute(
+            f"""
+            SELECT growth_status
+            FROM crops
+            WHERE user_id = %s AND LOWER(crop_name) LIKE %s AND COALESCE(growth_status, '') != 'Harvested'
+            {c_farm_clause}
+            ORDER BY planting_date DESC, id DESC
+            LIMIT 1
+            """,
+            tuple(c_params),
+        )
+        crow = cursor.fetchone()
+        if crow and crow.get("growth_status"):
+            resolved_stage = crow["growth_status"]
+            stage_source = "registered_crop"
+        elif crop_plan_info and crop_plan_info.get("status"):
+            resolved_stage = "Seedling" if crop_plan_info["status"] == "Planned" else "Growing"
+            stage_source = "crop_plan"
+
+    return resolved_stage, stage_source, crop_plan_info, None
+
+
+@soil_health_bp.route("/records/<int:record_id>/analysis", methods=["GET"])
+def analyze_single_soil_record(record_id):
+    """Analyze a single recorded soil test using scientific fertility ranges."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    crop_name = (request.args.get("crop_name") or "").strip() or None
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT r.*, f.farm_name, f.location AS farm_location
+            FROM soil_test_records r
+            LEFT JOIN farms f ON f.id = r.farm_id AND f.user_id = r.farmer_id
+            WHERE r.id = %s AND r.farmer_id = %s
+            """,
+            (record_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil test record not found."}), 404
+
+        rec = _serialize_record(row)
+        analysis = analyze_soil_record(rec, crop_name=crop_name)
+        return jsonify({
+            "status": "success",
+            "record": rec,
+            "analysis": analysis,
+        }), 200
+    except Exception as e:
+        print(f"Error analyzing soil record {record_id}: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to analyze soil test record right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/recommendations", methods=["POST"])
+def create_crop_soil_recommendations():
+    """Generate crop-specific nutrient & soil improvement guidance from a recorded soil test."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"status": "error", "message": "Request body must be a JSON object."}), 400
+
+    record_id, rec_err = _parse_optional_positive_int(data.get("record_id"), "record_id")
+    if rec_err or record_id is None:
+        return jsonify({"status": "error", "message": rec_err or "record_id is required."}), 400
+
+    crop_name = str(data.get("crop_name") or "").strip()
+    if not crop_name or len(crop_name) > 100:
+        return jsonify({"status": "error", "message": "A valid crop_name is required."}), 400
+
+    explicit_stage = str(data.get("growth_stage") or "").strip() or None
+    if explicit_stage and len(explicit_stage) > 50:
+        return jsonify({"status": "error", "message": "growth_stage must be 50 characters or fewer."}), 400
+
+    plan_id, plan_err = _parse_optional_positive_int(data.get("plan_id"), "plan_id")
+    if plan_err:
+        return jsonify({"status": "error", "message": plan_err}), 400
+
+    save_history = bool(data.get("save_history", True))
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT r.*, f.farm_name, f.location AS farm_location
+            FROM soil_test_records r
+            LEFT JOIN farms f ON f.id = r.farm_id AND f.user_id = r.farmer_id
+            WHERE r.id = %s AND r.farmer_id = %s
+            """,
+            (record_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil test record not found."}), 404
+
+        rec = _serialize_record(row)
+
+        resolved_stage, stage_source, crop_plan_info, ctx_err = _resolve_crop_and_plan_context(
+            cursor, farmer_id, rec.get("farm_id"), crop_name,
+            explicit_stage=explicit_stage, explicit_plan_id=plan_id
+        )
+        if ctx_err:
+            return jsonify({"status": "error", "message": ctx_err}), 404
+
+        recommendation = generate_crop_nutrient_recommendations(
+            rec,
+            crop_name=crop_name,
+            growth_stage=resolved_stage,
+            crop_plan=crop_plan_info,
+        )
+        recommendation["stage_source"] = stage_source
+
+        history_id = None
+        if save_history:
+            summary_txt = f"{recommendation['crop_name']}: {recommendation['analysis']['overall_status']} ({recommendation['attention_count']} attention item(s))"
+            cursor.execute(
+                """
+                INSERT INTO soil_recommendation_history (
+                    farmer_id, record_id, farm_id, crop_name, growth_stage,
+                    crop_plan_id, overall_status, attention_count,
+                    summary_text, recommendations_json, retest_guidance
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                """,
+                (
+                    farmer_id,
+                    record_id,
+                    rec.get("farm_id"),
+                    recommendation["crop_name"][:100],
+                    (resolved_stage or "")[:50] or None,
+                    crop_plan_info["id"] if crop_plan_info else None,
+                    recommendation["analysis"]["overall_status"][:40],
+                    int(recommendation["attention_count"]),
+                    summary_txt,
+                    json.dumps(recommendation["recommendations"]),
+                    (recommendation["retest_guidance"] or "")[:255],
+                ),
+            )
+            history_id = cursor.lastrowid
+            connection.commit()
+
+        return jsonify({
+            "status": "success",
+            "record": rec,
+            "recommendation": recommendation,
+            "history_id": history_id,
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error generating soil nutrient recommendations: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to generate soil nutrient recommendations right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/recommendations/history", methods=["GET"])
+def list_soil_recommendation_history():
+    """List past crop-specific soil recommendation runs strictly owned by the farmer."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    raw_rec_id = request.args.get("record_id", "").strip()
+    rec_id, rec_err = _parse_optional_positive_int(raw_rec_id if raw_rec_id else None, "record_id")
+    if rec_err:
+        return jsonify({"status": "error", "message": rec_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        where_clauses = ["h.farmer_id = %s"]
+        params = [farmer_id]
+        if rec_id is not None:
+            where_clauses.append("h.record_id = %s")
+            params.append(rec_id)
+
+        cursor.execute(
+            f"""
+            SELECT h.id, h.record_id, h.farm_id, f.farm_name, h.crop_name, h.growth_stage,
+                   h.crop_plan_id, h.overall_status, h.attention_count, h.summary_text,
+                   h.recommendations_json, h.retest_guidance, h.created_at,
+                   r.testing_date, r.soil_type
+            FROM soil_recommendation_history h
+            LEFT JOIN farms f ON f.id = h.farm_id AND f.user_id = h.farmer_id
+            LEFT JOIN soil_test_records r ON r.id = h.record_id AND r.farmer_id = h.farmer_id
+            WHERE {' AND '.join(where_clauses)}
+            ORDER BY h.created_at DESC, h.id DESC
+            LIMIT 25
+            """,
+            tuple(params),
+        )
+        rows = cursor.fetchall() or []
+        history = []
+        for r in rows:
+            try:
+                recs = json.loads(r.get("recommendations_json") or "[]")
+            except Exception:
+                recs = []
+            history.append({
+                "id": r["id"],
+                "record_id": r["record_id"],
+                "farm_id": r.get("farm_id"),
+                "farm_name": r.get("farm_name"),
+                "testing_date": r["testing_date"].strftime("%Y-%m-%d") if isinstance(r.get("testing_date"), (datetime, date)) else (str(r.get("testing_date"))[:10] if r.get("testing_date") else None),
+                "soil_type": r.get("soil_type"),
+                "crop_name": r.get("crop_name"),
+                "growth_stage": r.get("growth_stage"),
+                "crop_plan_id": r.get("crop_plan_id"),
+                "overall_status": r.get("overall_status"),
+                "attention_count": int(r.get("attention_count") or 0),
+                "summary_text": r.get("summary_text"),
+                "recommendations": recs,
+                "retest_guidance": r.get("retest_guidance"),
+                "created_at": r["created_at"].isoformat() if r.get("created_at") else None,
+            })
+
+        return jsonify({
+            "status": "success",
+            "count": len(history),
+            "history": history,
+        }), 200
+    except Exception as e:
+        print(f"Error listing soil recommendation history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Could not load soil recommendation history."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/status", methods=["GET"])
+def get_soil_health_status():
+    """Return latest soil analysis status and farmer's active crops/plans context for recommendations."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    raw_farm_id = request.args.get("farm_id", "").strip()
+    farm_id, farm_err = _parse_optional_positive_int(raw_farm_id if raw_farm_id and raw_farm_id != "all" else None, "farm_id")
+    if farm_err:
+        return jsonify({"status": "error", "message": farm_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        if farm_id is not None and not _verify_farm_ownership(cursor, farmer_id, farm_id):
+            return jsonify({"status": "error", "message": "Selected farm was not found or does not belong to your account."}), 404
+
+        where_sql = "r.farmer_id = %s"
+        params = [farmer_id]
+        if farm_id is not None:
+            where_sql += " AND r.farm_id = %s"
+            params.append(farm_id)
+
+        cursor.execute(
+            f"""
+            SELECT r.*, f.farm_name, f.location AS farm_location
+            FROM soil_test_records r
+            LEFT JOIN farms f ON f.id = r.farm_id AND f.user_id = r.farmer_id
+            WHERE {where_sql}
+            ORDER BY r.testing_date DESC, r.id DESC
+            LIMIT 1
+            """,
+            tuple(params),
+        )
+        latest_row = cursor.fetchone()
+        latest_record = _serialize_record(latest_row) if latest_row else None
+        latest_analysis = analyze_soil_record(latest_record) if latest_record else None
+
+        # Fetch farmer's active crops & active crop plans for smart crop context dropdown
+        cursor.execute(
+            """
+            SELECT c.id, c.crop_name, c.farm_id, f.farm_name, c.growth_status
+            FROM crops c
+            LEFT JOIN farms f ON f.id = c.farm_id AND f.user_id = c.user_id
+            WHERE c.user_id = %s AND COALESCE(c.growth_status, '') != 'Harvested'
+            ORDER BY c.planting_date DESC, c.id DESC
+            """,
+            (farmer_id,),
+        )
+        active_crops = [
+            {
+                "id": r["id"],
+                "crop_name": r["crop_name"],
+                "farm_id": r.get("farm_id"),
+                "farm_name": r.get("farm_name"),
+                "growth_status": r.get("growth_status"),
+            }
+            for r in (cursor.fetchall() or [])
+        ]
+
+        cursor.execute(
+            """
+            SELECT p.id, p.crop_name, p.farm_id, f.farm_name, p.season, p.planning_year,
+                   p.planned_sowing_date, p.status
+            FROM crop_plans p
+            LEFT JOIN farms f ON f.id = p.farm_id AND f.user_id = p.user_id
+            WHERE p.user_id = %s AND p.status IN ('Planned', 'In Progress')
+            ORDER BY p.planned_sowing_date ASC, p.id DESC
+            """,
+            (farmer_id,),
+        )
+        active_plans = [
+            {
+                "id": p["id"],
+                "crop_name": p["crop_name"],
+                "farm_id": p.get("farm_id"),
+                "farm_name": p.get("farm_name"),
+                "season": p.get("season"),
+                "planning_year": p.get("planning_year"),
+                "planned_sowing_date": p["planned_sowing_date"].strftime("%Y-%m-%d") if isinstance(p.get("planned_sowing_date"), (datetime, date)) else str(p.get("planned_sowing_date") or "")[:10],
+                "status": p.get("status"),
+            }
+            for p in (cursor.fetchall() or [])
+        ]
+
+        return jsonify({
+            "status": "success",
+            "has_records": latest_record is not None,
+            "latest_record": latest_record,
+            "latest_analysis": latest_analysis,
+            "farmer_crops": active_crops,
+            "farmer_crop_plans": active_plans,
+            "supported_crops": sorted([prof["display_name"] for prof in CROP_NUTRIENT_PROFILES.values()]),
+            "references": SCIENTIFIC_REFERENCES,
+        }), 200
+    except Exception as e:
+        print(f"Error computing soil health status: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Could not load soil health status."}), 500
     finally:
         if cursor:
             cursor.close()
