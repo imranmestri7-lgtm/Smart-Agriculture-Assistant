@@ -9,6 +9,9 @@
 
     let soilRecords = [];
     let contextFarms = [];
+    let soilStatusContext = null;
+    let currentAnalysis = null;
+    let currentRecommendation = null;
     let isSaving = false;
 
     const SOIL_TYPES = [
@@ -316,6 +319,7 @@
                     <td>${escapeHtml(ecText)}</td>
                     <td>${escapeHtml(labText)}</td>
                     <td class="soil-actions-cell">
+                        <button type="button" class="btn-soil-action btn-soil-analyze" onclick="window.SoilHealth.analyzeRecord(${rec.id})" title="${escapeHtml(t("btn_analyze_record", "Analyze Soil & Crop Nutrients"))}">🔬</button>
                         <button type="button" class="btn-soil-action btn-soil-view" onclick="window.SoilHealth.openDetailModal(${rec.id})" title="${escapeHtml(t("btn_view", "View"))}">👁️</button>
                         <button type="button" class="btn-soil-action btn-soil-edit" onclick="window.SoilHealth.openEditModal(${rec.id})" title="${escapeHtml(t("btn_edit", "Edit"))}">✏️</button>
                         <button type="button" class="btn-soil-action btn-soil-del" onclick="window.SoilHealth.deleteRecord(${rec.id})" title="${escapeHtml(t("btn_delete", "Delete"))}">🗑️</button>
@@ -545,8 +549,349 @@
         }
     }
 
+    function getLocalizedParamStatus(status) {
+        if (status === "Low") return { cls: "low", label: t("soil_status_low", "Low") };
+        if (status === "High") return { cls: "high", label: t("soil_status_high", "High") };
+        if (status === "Normal") return { cls: "normal", label: t("soil_status_normal", "Normal") };
+        return { cls: "untested", label: t("soil_status_not_tested", "Not tested") };
+    }
+
+    function getLocalizedOverallStatus(overall) {
+        if (overall === "Needs Attention") return { cls: "soil-overall-attention", label: t("soil_overall_attention", "Needs Attention") };
+        if (overall === "Moderate Balance") return { cls: "soil-overall-moderate", label: t("soil_overall_moderate", "Moderate Balance") };
+        return { cls: "soil-overall-balanced", label: t("soil_overall_balanced", "Balanced") };
+    }
+
+    function populateAnalysisSelectors() {
+        const recSel = document.getElementById("analysisRecordSelect");
+        const cropSel = document.getElementById("analysisCropSelect");
+
+        if (recSel) {
+            const prevRec = recSel.value;
+            let html = "";
+            soilRecords.forEach((r) => {
+                const farmPart = r.farm_name ? ` — ${r.farm_name}` : "";
+                const soilPart = getLocalizedSoilName(r.soil_type, r.soil_display_name);
+                html += `<option value="${r.id}">${escapeHtml(`${r.testing_date}${farmPart} (${soilPart})`)}</option>`;
+            });
+            recSel.innerHTML = html;
+            if (prevRec && [...recSel.options].some((o) => o.value === prevRec)) {
+                recSel.value = prevRec;
+            }
+        }
+
+        if (cropSel) {
+            const prevCrop = cropSel.value;
+            const seen = new Set();
+            const options = [];
+
+            const ctx = soilStatusContext || {};
+            (ctx.farmer_crops || []).forEach((c) => {
+                if (c.crop_name && !seen.has(c.crop_name.toLowerCase())) {
+                    seen.add(c.crop_name.toLowerCase());
+                    options.push({
+                        value: c.crop_name,
+                        label: `${c.crop_name}${c.farm_name ? ` (${c.farm_name})` : ""}`
+                    });
+                }
+            });
+            (ctx.farmer_crop_plans || []).forEach((p) => {
+                if (p.crop_name && !seen.has(p.crop_name.toLowerCase())) {
+                    seen.add(p.crop_name.toLowerCase());
+                    options.push({
+                        value: p.crop_name,
+                        label: `${p.crop_name} [${p.season || "Plan"}]`
+                    });
+                }
+            });
+            const fallbackCrops = ctx.supported_crops || [
+                "Wheat", "Rice", "Soybean", "Cotton", "Sugarcane",
+                "Maize", "Tomato", "Potato", "Onion", "Chickpea",
+                "Groundnut", "Chili", "Banana", "Sorghum"
+            ];
+            fallbackCrops.forEach((name) => {
+                if (!seen.has(name.toLowerCase())) {
+                    seen.add(name.toLowerCase());
+                    options.push({ value: name, label: name });
+                }
+            });
+
+            cropSel.innerHTML = options.map((o) => `<option value="${escapeHtml(o.value)}">${escapeHtml(o.label)}</option>`).join("");
+            if (prevCrop && [...cropSel.options].some((o) => o.value === prevCrop)) {
+                cropSel.value = prevCrop;
+            }
+        }
+    }
+
+    function renderAnalysisOverview(analysis) {
+        const emptyEl = document.getElementById("soilAnalysisEmptyState");
+        const contentEl = document.getElementById("soilAnalysisContent");
+        const overallBadge = document.getElementById("soilOverallStatusBadge");
+        const ctxNoteEl = document.getElementById("soilContextNoteBanner");
+        const gridEl = document.getElementById("soilNutrientCardsGrid");
+        const refFooter = document.getElementById("soilReferencesFooter");
+
+        if (!soilRecords.length || !analysis) {
+            if (emptyEl) emptyEl.style.display = "flex";
+            if (contentEl) contentEl.style.display = "none";
+            if (overallBadge) overallBadge.style.display = "none";
+            return;
+        }
+
+        if (emptyEl) emptyEl.style.display = "none";
+        if (contentEl) contentEl.style.display = "block";
+
+        const ov = getLocalizedOverallStatus(analysis.overall_status);
+        if (overallBadge) {
+            overallBadge.className = `soil-overall-badge ${ov.cls}`;
+            overallBadge.textContent = ov.label;
+            overallBadge.style.display = "inline-flex";
+        }
+
+        if (ctxNoteEl && analysis.soil_context_note) {
+            ctxNoteEl.textContent = `🌍 ${analysis.soil_context_note}`;
+            ctxNoteEl.style.display = "block";
+        }
+
+        if (gridEl) {
+            const labelKeys = {
+                soil_ph: t("th_soil_ph", "Soil pH"),
+                nitrogen_level: t("lbl_soil_n_card", "Nitrogen (N)"),
+                phosphorus_level: t("lbl_soil_p_card", "Phosphorus (P)"),
+                potassium_level: t("lbl_soil_k_card", "Potassium (K)"),
+                organic_carbon: t("lbl_soil_oc_card", "Organic Carbon"),
+                electrical_conductivity: t("lbl_soil_ec_card", "Electrical Conductivity (EC)")
+            };
+
+            gridEl.innerHTML = (analysis.parameters || []).map((p) => {
+                const st = getLocalizedParamStatus(p.status);
+                const valText = p.value !== null && p.value !== undefined
+                    ? `${p.value}${p.unit ? ` ${p.unit}` : ""}`
+                    : t("soil_status_not_tested", "Not tested");
+                return `
+                    <div class="soil-nutrient-card card-${st.cls}" data-param-key="${escapeHtml(p.key)}">
+                        <div class="snc-top">
+                            <span class="snc-label">${escapeHtml(labelKeys[p.key] || p.label)}</span>
+                            <span class="snc-status-pill snc-status-${st.cls}">${escapeHtml(st.label)}</span>
+                        </div>
+                        <div class="snc-value">${escapeHtml(valText)}</div>
+                        <div class="snc-ref">${escapeHtml(t("lbl_soil_ref_range", "Ref"))}: ${escapeHtml(p.reference_range || "—")}</div>
+                        <p class="snc-note">${escapeHtml(p.interpretation || "")}</p>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        if (refFooter && Array.isArray(analysis.references)) {
+            refFooter.innerHTML = `<strong>📚 ${escapeHtml(t("lbl_soil_references", "Reference Basis"))}:</strong> `
+                + analysis.references.map((r) => `${escapeHtml(r.source)} (${escapeHtml(r.scope)})`).join(" · ");
+        }
+    }
+
+    function renderRecommendationsPanel(recPayload) {
+        const container = document.getElementById("soilRecommendationsContainer");
+        if (!container) return;
+
+        if (!recPayload || !Array.isArray(recPayload.recommendations)) {
+            container.style.display = "none";
+            return;
+        }
+
+        const plan = recPayload.crop_plan;
+        const planChip = plan
+            ? `<span class="soil-plan-tag">📅 ${escapeHtml(`${plan.season} ${plan.planning_year} Plan (${plan.status})`)}</span>`
+            : "";
+        const stageChip = recPayload.growth_stage
+            ? `<span class="soil-plan-tag">🌱 ${escapeHtml(recPayload.growth_stage)}</span>`
+            : "";
+
+        const cardsHtml = recPayload.recommendations.map((item) => {
+            const st = getLocalizedParamStatus(item.status);
+            const prioCls = `rec-priority-${(item.priority || "info").toLowerCase()}`;
+            const practicesHtml = (item.practices || []).map((pr) => `<li>${escapeHtml(pr)}</li>`).join("");
+
+            return `
+                <div class="soil-rec-card ${prioCls}">
+                    <div class="src-head">
+                        <strong>${escapeHtml(item.nutrient_name)}</strong>
+                        <span class="snc-status-pill snc-status-${st.cls}">${escapeHtml(st.label)}</span>
+                    </div>
+                    <div class="src-indicator">📊 ${escapeHtml(item.indicator || "")}</div>
+                    <p class="src-why"><strong>${escapeHtml(t("lbl_soil_why_important", "Why it matters"))}:</strong> ${escapeHtml(item.why_important || "")}</p>
+                    <ul class="src-practices">${practicesHtml}</ul>
+                    <div class="src-retest">🗓️ ${escapeHtml(t("lbl_soil_retest", "Retesting"))}: ${escapeHtml(item.retest_guidance || "")}</div>
+                </div>
+            `;
+        }).join("");
+
+        container.innerHTML = `
+            <div class="soil-recs-header">
+                <h4>🌾 ${escapeHtml(t("soil_recs_for_prefix", "Nutrient & Soil Guidance for"))} ${escapeHtml(recPayload.crop_name)}</h4>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">${stageChip}${planChip}</div>
+            </div>
+            <div class="soil-rec-cards">${cardsHtml}</div>
+            <div class="soil-disclaimer-box">ℹ️ ${escapeHtml(recPayload.disclaimer || "")}</div>
+        `;
+        container.style.display = "block";
+    }
+
+    function renderRecommendationHistory(historyList) {
+        const box = document.getElementById("soilRecHistoryContainer");
+        if (!box) return;
+        if (!Array.isArray(historyList) || !historyList.length) {
+            box.style.display = "none";
+            return;
+        }
+        const itemsHtml = historyList.slice(0, 5).map((h) => {
+            const ov = getLocalizedOverallStatus(h.overall_status);
+            const datePart = h.created_at ? String(h.created_at).slice(0, 10) : (h.testing_date || "");
+            return `
+                <div class="soil-rec-hist-item">
+                    <span><strong>${escapeHtml(h.crop_name)}</strong>${h.growth_stage ? ` (${escapeHtml(h.growth_stage)})` : ""}${h.farm_name ? ` · ${escapeHtml(h.farm_name)}` : ""}</span>
+                    <span>
+                        <span class="soil-overall-badge ${ov.cls}" style="padding:2px 8px; font-size:0.74rem;">${escapeHtml(ov.label)}</span>
+                        <small style="color:#64748b; margin-left:6px;">${escapeHtml(datePart)}</small>
+                    </span>
+                </div>
+            `;
+        }).join("");
+        box.innerHTML = `<h5>📜 ${escapeHtml(t("soil_rec_history_title", "Recent Crop Nutrient Assessments"))}</h5>${itemsHtml}`;
+        box.style.display = "block";
+    }
+
+    async function loadSoilStatusAndAnalysis() {
+        const token = getAuthToken();
+        if (!token) return;
+
+        const farmFilter = document.getElementById("soilFilterFarm")?.value || "all";
+        const qs = farmFilter && farmFilter !== "all" ? `?farm_id=${encodeURIComponent(farmFilter)}` : "";
+
+        try {
+            const [statusRes, histRes] = await Promise.all([
+                fetch(`/api/soil-health/status${qs}`, {
+                    cache: "no-store",
+                    headers: { "Authorization": `Bearer ${token}` }
+                }),
+                fetch("/api/soil-health/recommendations/history", {
+                    cache: "no-store",
+                    headers: { "Authorization": `Bearer ${token}` }
+                })
+            ]);
+
+            const statusData = await parseJsonSafe(statusRes);
+            if (statusRes.ok && statusData.status === "success") {
+                soilStatusContext = statusData;
+                populateAnalysisSelectors();
+                currentAnalysis = statusData.latest_analysis || null;
+                renderAnalysisOverview(currentAnalysis);
+
+                if (statusData.has_records && document.getElementById("analysisCropSelect")?.value) {
+                    await runCropRecommendations(false);
+                } else {
+                    const recContainer = document.getElementById("soilRecommendationsContainer");
+                    if (recContainer) recContainer.style.display = "none";
+                }
+            }
+
+            const histData = await parseJsonSafe(histRes);
+            if (histRes.ok && histData.status === "success") {
+                renderRecommendationHistory(histData.history || []);
+            }
+        } catch (err) {
+            console.warn("Could not load soil status & analysis:", err);
+        }
+    }
+
+    async function loadAnalysisForRecord(recordId, cropNameOverride = null) {
+        const token = getAuthToken();
+        if (!token || !recordId) return;
+
+        const cropVal = cropNameOverride || document.getElementById("analysisCropSelect")?.value || "";
+        const qs = cropVal ? `?crop_name=${encodeURIComponent(cropVal)}` : "";
+
+        try {
+            const res = await fetch(`/api/soil-health/records/${recordId}/analysis${qs}`, {
+                cache: "no-store",
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await parseJsonSafe(res);
+            if (res.ok && data.status === "success" && data.analysis) {
+                currentAnalysis = data.analysis;
+                renderAnalysisOverview(currentAnalysis);
+            }
+        } catch (err) {
+            console.warn("Could not load record analysis:", err);
+        }
+    }
+
+    async function runCropRecommendations(saveHistory = true) {
+        const token = getAuthToken();
+        const recSel = document.getElementById("analysisRecordSelect");
+        const cropSel = document.getElementById("analysisCropSelect");
+        const stageSel = document.getElementById("analysisStageSelect");
+        const btn = document.getElementById("btnAnalyzeSoilCrop");
+
+        const recordId = recSel ? Number(recSel.value) : null;
+        const cropName = cropSel ? cropSel.value : "";
+        const growthStage = stageSel ? stageSel.value : "";
+
+        if (!token || !recordId || !cropName) return;
+
+        if (btn && saveHistory) btn.disabled = true;
+        try {
+            const res = await fetch("/api/soil-health/recommendations", {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({
+                    record_id: recordId,
+                    crop_name: cropName,
+                    growth_stage: growthStage || null,
+                    save_history: saveHistory
+                })
+            });
+            const data = await parseJsonSafe(res);
+            if (!res.ok || data.status !== "success") {
+                showSectionAlert((data && data.message) || t("err_soil_load", "Unable to analyze soil test record."));
+                return;
+            }
+            currentRecommendation = data.recommendation;
+            currentAnalysis = data.recommendation.analysis;
+            renderAnalysisOverview(currentAnalysis);
+            renderRecommendationsPanel(currentRecommendation);
+
+            if (saveHistory) {
+                const hRes = await fetch("/api/soil-health/recommendations/history", {
+                    cache: "no-store",
+                    headers: { "Authorization": `Bearer ${token}` }
+                });
+                const hData = await parseJsonSafe(hRes);
+                if (hRes.ok && hData.status === "success") {
+                    renderRecommendationHistory(hData.history || []);
+                }
+            }
+        } catch (err) {
+            console.error("Failed to generate soil nutrient recommendations:", err);
+        } finally {
+            if (btn && saveHistory) btn.disabled = false;
+        }
+    }
+
+    async function analyzeRecord(recordId) {
+        const recSel = document.getElementById("analysisRecordSelect");
+        if (recSel && [...recSel.options].some((o) => Number(o.value) === Number(recordId))) {
+            recSel.value = String(recordId);
+        }
+        await runCropRecommendations(false);
+        const panel = document.getElementById("soilAnalysisPanel");
+        if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+
     async function reload() {
         await Promise.all([loadSummary(), loadRecords()]);
+        await loadSoilStatusAndAnalysis();
     }
 
     function bindEvents() {
@@ -561,6 +906,26 @@
 
         const typeFilter = document.getElementById("soilFilterType");
         if (typeFilter) typeFilter.addEventListener("change", loadRecords);
+
+        const recSelect = document.getElementById("analysisRecordSelect");
+        if (recSelect) {
+            recSelect.addEventListener("change", () => runCropRecommendations(false));
+        }
+
+        const cropSelect = document.getElementById("analysisCropSelect");
+        if (cropSelect) {
+            cropSelect.addEventListener("change", () => runCropRecommendations(false));
+        }
+
+        const stageSelect = document.getElementById("analysisStageSelect");
+        if (stageSelect) {
+            stageSelect.addEventListener("change", () => runCropRecommendations(false));
+        }
+
+        const analyzeBtn = document.getElementById("btnAnalyzeSoilCrop");
+        if (analyzeBtn) {
+            analyzeBtn.addEventListener("click", () => runCropRecommendations(true));
+        }
 
         const form = document.getElementById("soilTestForm");
         if (form) form.addEventListener("submit", handleFormSubmit);
@@ -592,11 +957,18 @@
             await reload();
         });
 
+        window.addEventListener("cropsUpdated", async () => {
+            await loadSoilStatusAndAnalysis();
+        });
+
         window.addEventListener("languageChanged", () => {
             populateFarmSelectors();
             populateSoilTypeDropdowns();
+            populateAnalysisSelectors();
             loadSummary();
             renderRecordsTable();
+            if (currentAnalysis) renderAnalysisOverview(currentAnalysis);
+            if (currentRecommendation) renderRecommendationsPanel(currentRecommendation);
         });
     }
 
@@ -620,6 +992,9 @@
         openAddModal,
         openEditModal,
         openDetailModal,
-        deleteRecord
+        deleteRecord,
+        analyzeRecord,
+        loadAnalysisForRecord,
+        runCropRecommendations
     };
 })();
