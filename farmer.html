@@ -3211,6 +3211,69 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
                     </div>
                 </div>
             </div>
+
+            <!-- PHASE 2: SOIL PARAMETER ANALYSIS & CROP-SPECIFIC NUTRIENT RECOMMENDATIONS -->
+            <div class="soil-analysis-panel" id="soilAnalysisPanel">
+                <div class="soil-analysis-head">
+                    <div>
+                        <span class="soil-phase2-badge" data-i18n="badge_soil_analysis">🔬 SOIL ANALYSIS &amp; CROP NUTRIENTS</span>
+                        <h3 data-i18n="soil_analysis_heading">Soil Fertility Analysis &amp; Crop Nutrient Guidance</h3>
+                        <p data-i18n="soil_analysis_subheading">Compare recorded lab parameters against ICAR / Soil Health Card ranges and get crop-specific soil improvement practices.</p>
+                    </div>
+                    <span id="soilOverallStatusBadge" class="soil-overall-badge" style="display:none;">Balanced</span>
+                </div>
+
+                <!-- EMPTY STATE WHEN NO SOIL RECORDS EXIST -->
+                <div id="soilAnalysisEmptyState" class="soil-analysis-empty" style="display:flex;">
+                    <span class="empty-icon">📋</span>
+                    <div>
+                        <strong data-i18n="soil_analysis_empty_title">No Soil Test Data Available for Analysis</strong>
+                        <p data-i18n="soil_analysis_empty_desc">Add at least one laboratory soil test record above to view Low/Normal/High parameter classification and crop-specific nutrient guidance. Missing parameters are never assumed.</p>
+                    </div>
+                </div>
+
+                <!-- ACTIVE ANALYSIS CONTENT -->
+                <div id="soilAnalysisContent" style="display:none;">
+                    <div class="soil-analysis-controls">
+                        <div class="filter-group">
+                            <label for="analysisRecordSelect" data-i18n="lbl_select_soil_record">Soil Test Record</label>
+                            <select id="analysisRecordSelect" class="form-control"></select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="analysisCropSelect" data-i18n="lbl_select_crop_nutrient">Target Crop</label>
+                            <select id="analysisCropSelect" class="form-control"></select>
+                        </div>
+                        <div class="filter-group">
+                            <label for="analysisStageSelect" data-i18n="lbl_select_stage_nutrient">Growth Stage (Optional)</label>
+                            <select id="analysisStageSelect" class="form-control">
+                                <option value="" data-i18n="opt_stage_auto">Auto-detect from crop / plan</option>
+                                <option value="Seedling" data-i18n="opt_stage_seedling">Seedling / Early Establishment</option>
+                                <option value="Vegetative" data-i18n="opt_stage_vegetative">Vegetative / Growth</option>
+                                <option value="Flowering" data-i18n="opt_stage_flowering">Flowering</option>
+                                <option value="Fruiting" data-i18n="opt_stage_fruiting">Fruiting / Grain Filling</option>
+                                <option value="Ready for Harvest" data-i18n="opt_stage_harvest">Near Harvest / Maturity</option>
+                            </select>
+                        </div>
+                        <div class="filter-group soil-analyze-btn-wrap">
+                            <button type="button" class="btn-farm-action btn-analyze-soil" id="btnAnalyzeSoilCrop" data-i18n="btn_get_nutrient_recs">🔍 Analyze &amp; Recommend</button>
+                        </div>
+                    </div>
+
+                    <div id="soilContextNoteBanner" class="soil-context-note" style="display:none;"></div>
+
+                    <!-- 6 NUTRIENT STATUS CARDS -->
+                    <div class="soil-nutrient-cards-grid" id="soilNutrientCardsGrid"></div>
+
+                    <!-- CROP-SPECIFIC NUTRIENT RECOMMENDATIONS -->
+                    <div class="soil-recs-section" id="soilRecommendationsContainer" style="display:none;"></div>
+
+                    <!-- RECENT RECOMMENDATION HISTORY -->
+                    <div class="soil-rec-history-box" id="soilRecHistoryContainer" style="display:none;"></div>
+
+                    <!-- SCIENTIFIC REFERENCES FOOTER -->
+                    <div class="soil-references-footer" id="soilReferencesFooter"></div>
+                </div>
+            </div>
         </section>
 
 

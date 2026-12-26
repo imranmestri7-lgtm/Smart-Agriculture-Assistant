@@ -10114,3 +10114,330 @@
     }
 }
 
+/* =====================================================
+   FEATURE UPGRADE 11 - PHASE 2: SOIL ANALYSIS & NUTRIENT RECOMMENDATIONS
+===================================================== */
+.soil-analysis-panel {
+    margin-top: 24px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.soil-analysis-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 16px;
+}
+
+.soil-analysis-head h3 {
+    margin: 6px 0 4px;
+    font-size: 1.15rem;
+    color: #0f172a;
+}
+
+.soil-analysis-head p {
+    margin: 0;
+    font-size: 0.88rem;
+    color: #64748b;
+}
+
+.soil-phase2-badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #fef3c7;
+    color: #92400e;
+}
+
+.soil-overall-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 12px;
+    border-radius: 999px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.soil-overall-balanced { background: #dcfce7; color: #166534; }
+.soil-overall-moderate { background: #fef3c7; color: #92400e; }
+.soil-overall-attention { background: #fee2e2; color: #991b1b; }
+
+.soil-analysis-empty {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 22px;
+    border-radius: 10px;
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    color: #475569;
+    font-size: 0.9rem;
+}
+
+.soil-analysis-empty .empty-icon {
+    font-size: 1.8rem;
+}
+
+.soil-analysis-controls {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    align-items: end;
+    margin-bottom: 14px;
+    padding: 14px;
+    background: #f8fafc;
+    border-radius: 10px;
+    border: 1px solid #e2e8f0;
+}
+
+.soil-analyze-btn-wrap {
+    display: flex;
+    align-items: flex-end;
+}
+
+.btn-analyze-soil {
+    width: 100%;
+    background: #15803d;
+    color: #ffffff;
+    border: none;
+    padding: 10px 14px;
+    border-radius: 8px;
+    font-weight: 600;
+    font-size: 0.88rem;
+    cursor: pointer;
+    transition: background 0.2s;
+}
+
+.btn-analyze-soil:hover {
+    background: #166534;
+}
+
+.soil-context-note {
+    padding: 10px 14px;
+    border-radius: 8px;
+    background: #f0fdf4;
+    border: 1px solid #bbf7d0;
+    color: #166534;
+    font-size: 0.85rem;
+    margin-bottom: 14px;
+}
+
+.soil-nutrient-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+    margin-bottom: 18px;
+}
+
+.soil-nutrient-card {
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 14px;
+    background: #ffffff;
+    border-top: 3px solid #cbd5e1;
+}
+
+.soil-nutrient-card.card-low { border-top-color: #ef4444; background: #fffafb; }
+.soil-nutrient-card.card-normal { border-top-color: #22c55e; }
+.soil-nutrient-card.card-high { border-top-color: #f59e0b; background: #fffdf5; }
+.soil-nutrient-card.card-untested { border-top-color: #94a3b8; background: #f8fafc; }
+
+.snc-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.snc-label {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #334155;
+}
+
+.snc-status-pill {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.snc-status-low { background: #fee2e2; color: #991b1b; }
+.snc-status-normal { background: #dcfce7; color: #166534; }
+.snc-status-high { background: #fef3c7; color: #92400e; }
+.snc-status-untested { background: #e2e8f0; color: #475569; }
+
+.snc-value {
+    font-size: 1.28rem;
+    font-weight: 700;
+    color: #0f172a;
+    margin-bottom: 4px;
+}
+
+.snc-ref {
+    font-size: 0.75rem;
+    color: #64748b;
+    margin-bottom: 6px;
+}
+
+.snc-note {
+    font-size: 0.8rem;
+    color: #475569;
+    line-height: 1.4;
+    margin: 0;
+}
+
+.soil-recs-section {
+    margin-top: 8px;
+    padding-top: 14px;
+    border-top: 1px solid #e2e8f0;
+}
+
+.soil-recs-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
+.soil-recs-header h4 {
+    margin: 0;
+    font-size: 1.02rem;
+    color: #0f172a;
+}
+
+.soil-plan-tag {
+    font-size: 0.78rem;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    padding: 4px 10px;
+    border-radius: 999px;
+}
+
+.soil-rec-cards {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 12px;
+}
+
+.soil-rec-card {
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #16a34a;
+    border-radius: 10px;
+    padding: 14px 16px;
+    background: #ffffff;
+}
+
+.soil-rec-card.rec-priority-high { border-left-color: #dc2626; }
+.soil-rec-card.rec-priority-medium { border-left-color: #d97706; }
+.soil-rec-card.rec-priority-info { border-left-color: #0284c7; }
+
+.src-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.src-head strong {
+    font-size: 0.96rem;
+    color: #0f172a;
+}
+
+.src-indicator {
+    font-size: 0.83rem;
+    color: #334155;
+    background: #f8fafc;
+    padding: 6px 10px;
+    border-radius: 6px;
+    margin-bottom: 8px;
+}
+
+.src-why {
+    font-size: 0.85rem;
+    color: #475569;
+    margin: 0 0 8px;
+    line-height: 1.45;
+}
+
+.src-practices {
+    margin: 0 0 8px;
+    padding-left: 18px;
+    font-size: 0.85rem;
+    color: #1e293b;
+}
+
+.src-practices li {
+    margin-bottom: 4px;
+}
+
+.src-retest {
+    font-size: 0.8rem;
+    color: #0369a1;
+    font-weight: 600;
+}
+
+.soil-disclaimer-box {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    color: #475569;
+}
+
+.soil-rec-history-box {
+    margin-top: 16px;
+    padding: 14px;
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+}
+
+.soil-rec-history-box h5 {
+    margin: 0 0 10px;
+    font-size: 0.92rem;
+    color: #0f172a;
+}
+
+.soil-rec-hist-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 10px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    font-size: 0.82rem;
+    margin-bottom: 6px;
+}
+
+.soil-references-footer {
+    margin-top: 14px;
+    font-size: 0.76rem;
+    color: #64748b;
+    border-top: 1px dashed #cbd5e1;
+    padding-top: 10px;
+}
+
+
