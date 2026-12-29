@@ -6,7 +6,7 @@ Soil Health Foundation Routes:
 - Strict JWT authentication, farmer-level data isolation, and numeric/date validation
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import json
 import math
 from flask import Blueprint, jsonify, request
@@ -20,6 +20,12 @@ from utils.soil_analysis_engine import (
     analyze_soil_record,
     generate_crop_nutrient_recommendations,
 )
+from utils.soil_alert_engine import (
+    get_soil_alerts_summary,
+    get_soil_notification_preferences,
+    sync_soil_health_alerts_for_user,
+)
+from routes.notification_routes import _dispatch_push_to_user
 
 soil_health_bp = Blueprint("soil_health", __name__, url_prefix="/api/soil-health")
 
@@ -279,6 +285,14 @@ def create_soil_test_record():
         new_id = cursor.lastrowid
         connection.commit()
 
+        # Sync Phase 3 soil alerts & retest reminders from new record
+        try:
+            sync_soil_health_alerts_for_user(
+                connection, cursor, farmer_id, dispatch_push_fn=_dispatch_push_to_user
+            )
+        except Exception as sync_err:
+            print(f"Non-fatal soil alert sync error on create: {sync_err}")
+
         cursor.execute(
             """
             SELECT r.*, f.farm_name, f.location AS farm_location
@@ -482,6 +496,14 @@ def update_soil_test_record(record_id):
             ),
         )
         connection.commit()
+
+        # Re-evaluate active alerts against updated soil parameters (auto-resolving only when Normal)
+        try:
+            sync_soil_health_alerts_for_user(
+                connection, cursor, farmer_id, dispatch_push_fn=_dispatch_push_to_user
+            )
+        except Exception as sync_err:
+            print(f"Non-fatal soil alert sync error on update: {sync_err}")
 
         cursor.execute(
             """
@@ -1100,6 +1122,419 @@ def get_soil_health_status():
     except Exception as e:
         print(f"Error computing soil health status: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Could not load soil health status."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+# =============================================================================
+# PHASE 3: SMART SOIL HEALTH ALERTS, RETEST REMINDERS & DASHBOARD SUMMARY
+# =============================================================================
+
+@soil_health_bp.route("/alerts", methods=["GET"])
+def list_soil_health_alerts():
+    """List soil health alerts and retesting reminders strictly scoped to farmer."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    status_filter = request.args.get("status", "all").strip().lower()
+    if status_filter not in ("all", "active", "resolved", "postponed"):
+        return jsonify({"status": "error", "message": "Invalid status filter. Use all, active, resolved, or postponed."}), 400
+
+    kind_filter = request.args.get("kind", "all").strip().lower()
+    if kind_filter not in ("all", "alert", "retest_reminder"):
+        return jsonify({"status": "error", "message": "Invalid kind filter. Use all, alert, or retest_reminder."}), 400
+
+    raw_farm_id = request.args.get("farm_id", "").strip()
+    farm_id, farm_err = _parse_optional_positive_int(raw_farm_id if raw_farm_id and raw_farm_id != "all" else None, "farm_id")
+    if farm_err:
+        return jsonify({"status": "error", "message": farm_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        if farm_id is not None and not _verify_farm_ownership(cursor, farmer_id, farm_id):
+            return jsonify({"status": "error", "message": "Selected farm was not found or does not belong to your account."}), 404
+
+        summary = get_soil_alerts_summary(
+            cursor, farmer_id, farm_id=farm_id, status_filter=status_filter, kind_filter=kind_filter
+        )
+        soil_prefs = get_soil_notification_preferences(cursor, farmer_id)
+
+        return jsonify({
+            "status": "success",
+            "counts": summary["counts"],
+            "alerts": summary["alerts"],
+            "reminders": summary["reminders"],
+            "items": summary["items"],
+            "preferences": soil_prefs,
+        }), 200
+    except Exception as e:
+        print(f"Error listing soil health alerts: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Could not load soil health alerts."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/alerts/sync", methods=["POST"])
+def sync_soil_health_alerts_endpoint():
+    """Evaluate recorded soil data to synchronize alerts, retesting reminders, Notification Center & push."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        sync_res = sync_soil_health_alerts_for_user(
+            connection, cursor, farmer_id, dispatch_push_fn=_dispatch_push_to_user
+        )
+        summary = get_soil_alerts_summary(cursor, farmer_id, status_filter="all", kind_filter="all")
+        soil_prefs = get_soil_notification_preferences(cursor, farmer_id)
+
+        return jsonify({
+            "status": "success",
+            "sync_result": sync_res,
+            "counts": summary["counts"],
+            "alerts": summary["alerts"],
+            "reminders": summary["reminders"],
+            "preferences": soil_prefs,
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error syncing soil alerts: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to sync soil health alerts right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/alerts/<int:alert_id>/resolve", methods=["PATCH"])
+def resolve_soil_alert(alert_id):
+    """Explicitly mark a soil alert or retest reminder as resolved and mark linked notification read."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT id, notification_id, alert_kind FROM smart_soil_alerts WHERE id = %s AND farmer_id = %s",
+            (alert_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil alert not found."}), 404
+
+        new_status = "completed" if row.get("alert_kind") == "retest_reminder" else "resolved"
+        cursor.execute(
+            """
+            UPDATE smart_soil_alerts
+            SET status = %s, resolved_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND farmer_id = %s
+            """,
+            (new_status, alert_id, farmer_id),
+        )
+        if row.get("notification_id"):
+            cursor.execute(
+                "UPDATE notifications SET is_read = 1 WHERE id = %s AND user_id = %s",
+                (row["notification_id"], farmer_id),
+            )
+        connection.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Soil alert marked as resolved.",
+            "alert_id": alert_id,
+            "new_status": new_status,
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error resolving soil alert {alert_id}: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to resolve soil alert right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/alerts/<int:alert_id>/read", methods=["PATCH"])
+def toggle_soil_alert_read(alert_id):
+    """Synchronize read/unread status of a soil alert with the Notification Center."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    data = request.get_json(silent=True) or {}
+    mark_read = 1 if data.get("is_read", True) else 0
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            "SELECT id, notification_id FROM smart_soil_alerts WHERE id = %s AND farmer_id = %s",
+            (alert_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil alert not found."}), 404
+
+        if row.get("notification_id"):
+            cursor.execute(
+                "UPDATE notifications SET is_read = %s WHERE id = %s AND user_id = %s",
+                (mark_read, row["notification_id"], farmer_id),
+            )
+            connection.commit()
+
+        return jsonify({
+            "status": "success",
+            "alert_id": alert_id,
+            "is_read": bool(mark_read),
+            "notification_id": row.get("notification_id"),
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error toggling soil alert read {alert_id}: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to update alert read status."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/reminders/<int:reminder_id>/complete", methods=["PATCH"])
+def complete_soil_retest_reminder(reminder_id):
+    """Mark a soil retesting reminder as completed."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT id, notification_id
+            FROM smart_soil_alerts
+            WHERE id = %s AND farmer_id = %s AND alert_kind = 'retest_reminder'
+            """,
+            (reminder_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil retesting reminder not found."}), 404
+
+        cursor.execute(
+            """
+            UPDATE smart_soil_alerts
+            SET status = 'completed', resolved_at = CURRENT_TIMESTAMP
+            WHERE id = %s AND farmer_id = %s
+            """,
+            (reminder_id, farmer_id),
+        )
+        if row.get("notification_id"):
+            cursor.execute(
+                "UPDATE notifications SET is_read = 1 WHERE id = %s AND user_id = %s",
+                (row["notification_id"], farmer_id),
+            )
+        connection.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": "Soil retesting reminder marked as completed.",
+            "reminder_id": reminder_id,
+            "new_status": "completed",
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error completing soil reminder {reminder_id}: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to complete reminder right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/reminders/<int:reminder_id>/postpone", methods=["PATCH"])
+def postpone_soil_retest_reminder(reminder_id):
+    """Postpone a soil retesting reminder by 1 to 90 days."""
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    data = request.get_json(silent=True) or {}
+    raw_days = data.get("days", 14)
+    if isinstance(raw_days, bool):
+        return jsonify({"status": "error", "message": "days must be an integer between 1 and 90."}), 400
+    try:
+        days = int(raw_days)
+        if days < 1 or days > 90:
+            raise ValueError()
+    except (ValueError, TypeError):
+        return jsonify({"status": "error", "message": "days must be an integer between 1 and 90."}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        cursor.execute(
+            """
+            SELECT id, notification_id
+            FROM smart_soil_alerts
+            WHERE id = %s AND farmer_id = %s AND alert_kind = 'retest_reminder'
+            """,
+            (reminder_id, farmer_id),
+        )
+        row = cursor.fetchone()
+        if not row:
+            return jsonify({"status": "error", "message": "Soil retesting reminder not found."}), 404
+
+        postponed_date = (date.today() + timedelta(days=days)).strftime("%Y-%m-%d")
+        cursor.execute(
+            """
+            UPDATE smart_soil_alerts
+            SET status = 'postponed', postponed_until = %s, due_date = %s
+            WHERE id = %s AND farmer_id = %s
+            """,
+            (postponed_date, postponed_date, reminder_id, farmer_id),
+        )
+        if row.get("notification_id"):
+            cursor.execute(
+                "UPDATE notifications SET is_read = 1 WHERE id = %s AND user_id = %s",
+                (row["notification_id"], farmer_id),
+            )
+        connection.commit()
+
+        return jsonify({
+            "status": "success",
+            "message": f"Soil retesting reminder postponed until {postponed_date}.",
+            "reminder_id": reminder_id,
+            "new_status": "postponed",
+            "postponed_until": postponed_date,
+        }), 200
+    except Exception as e:
+        if connection:
+            connection.rollback()
+        print(f"Error postponing soil reminder {reminder_id}: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to postpone reminder right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@soil_health_bp.route("/dashboard-summary", methods=["GET"])
+def get_soil_dashboard_summary():
+    """
+    Provide factual Soil Health summary for the Farmer Dashboard summary card:
+    - Latest testing date
+    - Overall soil health status (when records exist)
+    - Nutrient issues requiring attention
+    - Active soil alerts and upcoming retesting reminders
+    """
+    farmer_id, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        soil_prefs = get_soil_notification_preferences(cursor, farmer_id)
+
+        # Ensure alerts & retesting reminders are evaluated cleanly if records exist
+        try:
+            sync_soil_health_alerts_for_user(connection, cursor, farmer_id)
+        except Exception:
+            pass
+
+        cursor.execute(
+            """
+            SELECT r.*, f.farm_name, f.location AS farm_location
+            FROM soil_test_records r
+            LEFT JOIN farms f ON f.id = r.farm_id AND f.user_id = r.farmer_id
+            WHERE r.farmer_id = %s
+            ORDER BY r.testing_date DESC, r.id DESC
+            LIMIT 1
+            """,
+            (farmer_id,),
+        )
+        latest_row = cursor.fetchone()
+        latest_record = _serialize_record(latest_row) if latest_row else None
+
+        overall_status = None
+        attention_nutrients = []
+        if latest_record:
+            latest_analysis = analyze_soil_record(latest_record)
+            overall_status = latest_analysis["overall_status"]
+            attention_nutrients = [
+                {
+                    "key": p["key"],
+                    "label": p["label"],
+                    "value": p["value"],
+                    "unit": p["unit"],
+                    "status": p["status"],
+                }
+                for p in latest_analysis["parameters"]
+                if p.get("value") is not None and p.get("status") in ("Low", "High")
+            ]
+
+        alerts_summary = get_soil_alerts_summary(cursor, farmer_id, status_filter="active", kind_filter="all")
+
+        return jsonify({
+            "status": "success",
+            "has_records": latest_record is not None,
+            "latest_testing_date": latest_record["testing_date"] if latest_record else None,
+            "latest_farm_name": latest_record.get("farm_name") if latest_record else None,
+            "overall_soil_status": overall_status,
+            "attention_nutrients": attention_nutrients,
+            "active_alerts_count": alerts_summary["counts"]["active_alerts"],
+            "unread_alerts_count": alerts_summary["counts"]["unread_alerts"],
+            "upcoming_retest_reminders_count": alerts_summary["counts"]["active_reminders"],
+            "active_alerts": alerts_summary["alerts"][:5],
+            "retest_reminders": alerts_summary["reminders"][:5],
+            "retest_interval_days": soil_prefs["soil_retest_interval_days"],
+            "soil_alerts_enabled": soil_prefs["soil_alerts"],
+        }), 200
+    except Exception as e:
+        print(f"Error building soil dashboard summary: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Could not load soil health dashboard summary."}), 500
     finally:
         if cursor:
             cursor.close()
