@@ -9,6 +9,13 @@ from utils.weather_alert_engine import (
     get_weather_category_preferences,
     sync_weather_alerts_for_user,
 )
+from utils.soil_alert_engine import (
+    DEFAULT_RETEST_INTERVAL_DAYS,
+    MAX_RETEST_INTERVAL_DAYS,
+    MIN_RETEST_INTERVAL_DAYS,
+    get_soil_notification_preferences,
+    sync_soil_health_alerts_for_user,
+)
 
 notification_bp = Blueprint("notifications", __name__, url_prefix="/api/notifications")
 
@@ -44,6 +51,7 @@ def _get_preferences(cursor, user_id):
     """, (user_id,))
     row = cursor.fetchone()
     weather_cats = get_weather_category_preferences(cursor, user_id)
+    soil_cats = get_soil_notification_preferences(cursor, user_id)
     if row:
         return {
             "crop_reminders": bool(row.get("crop_reminders", 1)),
@@ -56,6 +64,8 @@ def _get_preferences(cursor, user_id):
             "disease_reminders": bool(row.get("disease_reminders", 1)),
             "activity_reminders": bool(row.get("activity_reminders", 1)),
             "inventory_alerts": bool(row.get("inventory_alerts", 1)),
+            "soil_alerts": soil_cats["soil_alerts"],
+            "soil_retest_interval_days": soil_cats["soil_retest_interval_days"],
             "push_enabled": bool(row["push_enabled"]) if "push_enabled" in row and row["push_enabled"] is not None else True
         }
     return {
@@ -69,6 +79,8 @@ def _get_preferences(cursor, user_id):
         "disease_reminders": True,
         "activity_reminders": True,
         "inventory_alerts": True,
+        "soil_alerts": True,
+        "soil_retest_interval_days": DEFAULT_RETEST_INTERVAL_DAYS,
         "push_enabled": True
     }
 
@@ -413,6 +425,12 @@ def _generate_notifications(connection, cursor, user_id):
         sync_inventory_alerts_for_user(user_id, cursor, connection)
     except Exception as e:
         print(f"Error invoking inventory alerts sync: {e}")
+
+    # 7. Smart Soil Health Alerts & Retesting Reminders (Feature Upgrade 11 - Phase 3)
+    try:
+        sync_soil_health_alerts_for_user(connection, cursor, user_id)
+    except Exception as e:
+        print(f"Error invoking soil health alerts sync: {e}")
 
 
 # =============================================================================
@@ -795,6 +813,22 @@ def update_preferences():
     weather_extreme_temp = 1 if data.get("weather_extreme_temp", True) else 0
     weather_strong_wind = 1 if data.get("weather_strong_wind", True) else 0
     weather_dry_conditions = 1 if data.get("weather_dry_conditions", True) else 0
+    soil_alerts = 1 if data.get("soil_alerts", True) else 0
+
+    raw_interval = data.get("soil_retest_interval_days")
+    soil_retest_interval_days = None
+    if raw_interval is not None and raw_interval != "":
+        if isinstance(raw_interval, bool):
+            return jsonify({"status": "error", "message": "soil_retest_interval_days must be an integer between 30 and 730."}), 400
+        try:
+            soil_retest_interval_days = int(raw_interval)
+        except (ValueError, TypeError):
+            return jsonify({"status": "error", "message": "soil_retest_interval_days must be an integer between 30 and 730."}), 400
+        if soil_retest_interval_days < MIN_RETEST_INTERVAL_DAYS or soil_retest_interval_days > MAX_RETEST_INTERVAL_DAYS:
+            return jsonify({
+                "status": "error",
+                "message": f"soil_retest_interval_days must be between {MIN_RETEST_INTERVAL_DAYS} and {MAX_RETEST_INTERVAL_DAYS} days."
+            }), 400
 
     connection = None
     cursor = None
@@ -821,9 +855,16 @@ def update_preferences():
                 SET weather_heavy_rain = %s,
                     weather_extreme_temp = %s,
                     weather_strong_wind = %s,
-                    weather_dry_conditions = %s
+                    weather_dry_conditions = %s,
+                    soil_alerts = %s
                 WHERE user_id = %s
-            """, (weather_heavy_rain, weather_extreme_temp, weather_strong_wind, weather_dry_conditions, user_id))
+            """, (weather_heavy_rain, weather_extreme_temp, weather_strong_wind, weather_dry_conditions, soil_alerts, user_id))
+            if soil_retest_interval_days is not None:
+                cursor.execute("""
+                    UPDATE notification_preferences
+                    SET soil_retest_interval_days = %s
+                    WHERE user_id = %s
+                """, (soil_retest_interval_days, user_id))
         except Exception:
             pass
 
