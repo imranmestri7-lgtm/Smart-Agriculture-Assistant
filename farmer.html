@@ -178,6 +178,27 @@
 
 
         <!-- =================================================
+             FARMER DASHBOARD SOIL HEALTH SUMMARY CARD (UPGRADE 11 - PHASE 3)
+        ================================================== -->
+
+        <section class="dashboard-soil-summary-banner" id="dashboardSoilSummaryCard">
+            <div class="dss-header">
+                <div>
+                    <span class="dss-badge" data-i18n="badge_soil_overview">🧪 SOIL HEALTH OVERVIEW</span>
+                    <h3 data-i18n="dash_soil_summary_title">Soil Health Status, Alerts &amp; Retest Reminders</h3>
+                </div>
+                <div class="dss-header-actions">
+                    <button type="button" class="btn-notif-action" id="btnDashSyncSoilAlerts" data-i18n="btn_sync_soil_alerts">🔄 Sync Soil Alerts</button>
+                    <a href="#soilHealthSection" class="btn-banner-view-all" data-i18n="link_soil_details">Soil Health Details →</a>
+                </div>
+            </div>
+            <div id="dashSoilSummaryBody" class="dss-body">
+                <div class="dss-loading" data-i18n="loading_soil_summary">Loading soil health summary...</div>
+            </div>
+        </section>
+
+
+        <!-- =================================================
              FARMING TOOLS
         ================================================== -->
 
@@ -993,6 +1014,7 @@
                 <button type="button" class="notif-tab" data-category="irrigation" id="notifFilterIrrigation" data-i18n="notif_filter_irrigation">💧 Irrigation</button>
                 <button type="button" class="notif-tab" data-category="weather" id="notifFilterWeather" data-i18n="notif_filter_weather">🌦️ Weather</button>
                 <button type="button" class="notif-tab" data-category="disease" id="notifFilterDisease" data-i18n="notif_filter_disease">🍃 Disease</button>
+                <button type="button" class="notif-tab" data-category="soil" id="notifFilterSoil" data-i18n="notif_filter_soil">🧪 Soil Health</button>
             </div>
 
             <!-- NOTIFICATIONS LIST -->
@@ -3212,6 +3234,34 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
                 </div>
             </div>
 
+            <!-- PHASE 3: SMART SOIL HEALTH ALERTS & RETESTING REMINDERS -->
+            <div class="soil-alerts-panel" id="soilHealthAlertsPanel">
+                <div class="soil-alerts-head">
+                    <div>
+                        <span class="soil-phase3-badge" data-i18n="badge_soil_alerts">🔔 SOIL HEALTH ALERTS &amp; RETESTING</span>
+                        <h3 data-i18n="soil_alerts_heading">Active Soil Alerts &amp; Retesting Schedule</h3>
+                        <p data-i18n="soil_alerts_subheading">Alerts generated strictly from your recorded laboratory soil parameters and configurable retesting interval.</p>
+                    </div>
+                    <div class="soil-alerts-actions">
+                        <div class="cwr-filter-pills">
+                            <button type="button" class="cwr-filter-btn active" id="soilAlertsTabActive" data-status="active" data-i18n="dwa_tab_active">Active</button>
+                            <button type="button" class="cwr-filter-btn" id="soilAlertsTabResolved" data-status="resolved" data-i18n="dwa_tab_resolved">Resolved</button>
+                            <button type="button" class="cwr-filter-btn" id="soilAlertsTabAll" data-status="all" data-i18n="dwa_tab_all">All</button>
+                        </div>
+                        <button type="button" class="btn-secondary" id="btnSyncSoilAlertsPanel" data-i18n="btn_sync_soil_alerts">🔄 Sync Soil Alerts</button>
+                        <button type="button" class="btn-secondary" id="btnSoilAlertPrefs" data-i18n="btn_alert_prefs">⚙️ Preferences</button>
+                    </div>
+                </div>
+                <div id="soilAlertsCountsBar" class="dwa-counts-bar" style="margin-bottom:14px;"></div>
+                <div id="soilAlertsList" class="soil-alerts-list">
+                    <div class="soil-alerts-loading" data-i18n="loading_soil_alerts">Loading soil alerts...</div>
+                </div>
+                <div id="soilRetestRemindersBlock" class="soil-retest-block" style="display:none;">
+                    <h4 data-i18n="soil_retest_heading">🗓️ Soil Retesting Reminders</h4>
+                    <div id="soilRetestRemindersList" class="soil-retest-list"></div>
+                </div>
+            </div>
+
             <!-- PHASE 2: SOIL PARAMETER ANALYSIS & CROP-SPECIFIC NUTRIENT RECOMMENDATIONS -->
             <div class="soil-analysis-panel" id="soilAnalysisPanel">
                 <div class="soil-analysis-head">
@@ -3806,6 +3856,23 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
                                 <small><span data-i18n="prefs_disease_desc">Diagnosis follow-ups, field sanitation, and inspection advice.</span></small>
                             </span>
                         </label>
+                        <label class="pref-item-card">
+                            <input type="checkbox" id="prefSoilAlerts" checked>
+                            <span class="pref-item-info">
+                                <strong>🧪 <span data-i18n="prefs_soil_label">Soil Health Alerts &amp; Retesting Reminders</span></strong>
+                                <small><span data-i18n="prefs_soil_desc">Deficiency alerts (NPK, pH, Organic Carbon) and periodic soil retesting reminders.</span></small>
+                            </span>
+                        </label>
+                        <div class="soil-subprefs-group" id="soilRetestPrefsGroup">
+                            <label for="prefSoilRetestInterval" class="soil-subprefs-label" data-i18n="prefs_soil_retest_interval">Soil Retest Reminder Interval (Default: 180 days)</label>
+                            <select id="prefSoilRetestInterval" class="form-control">
+                                <option value="90" data-i18n="opt_retest_90">Every 90 days (3 months — intensive horticulture)</option>
+                                <option value="180" selected data-i18n="opt_retest_180">Every 180 days (6 months — seasonal default)</option>
+                                <option value="270" data-i18n="opt_retest_270">Every 270 days (9 months)</option>
+                                <option value="365" data-i18n="opt_retest_365">Every 365 days (12 months — annual cycle)</option>
+                            </select>
+                            <small class="soil-subprefs-note" data-i18n="prefs_soil_retest_note">Ideal retesting frequency depends on your soil type and cropping intensity.</small>
+                        </div>
                         <label class="pref-item-card" style="border: 1px solid var(--accent-light, #c8e6c9); background: var(--bg-surface-elevated, #f9fbf9);">
                             <input type="checkbox" id="prefPushEnabled">
                             <span class="pref-item-info">

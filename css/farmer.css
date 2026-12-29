@@ -10440,4 +10440,318 @@
     padding-top: 10px;
 }
 
+/* =====================================================
+   FEATURE UPGRADE 11 - PHASE 3: SOIL ALERTS & DASHBOARD SUMMARY
+===================================================== */
+.dashboard-soil-summary-banner {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 16px;
+    padding: 20px 24px;
+    margin-bottom: 24px;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.dss-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 14px;
+}
+
+.dss-badge {
+    display: inline-block;
+    background: #fef3c7;
+    color: #92400e;
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 4px;
+}
+
+.dss-header h3 {
+    margin: 0;
+    font-size: 1.12rem;
+    color: #0f172a;
+}
+
+.dss-header-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.dss-empty {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 14px;
+    background: #f8fafc;
+    border-radius: 10px;
+    border: 1px dashed #cbd5e1;
+    color: #475569;
+    font-size: 0.88rem;
+}
+
+.dss-empty p { margin: 2px 0 0; }
+
+.dss-metrics-row {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.dss-metric-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 10px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.dss-metric-box small {
+    color: #64748b;
+    font-size: 0.76rem;
+    font-weight: 600;
+}
+
+.dss-metric-box strong {
+    color: #0f172a;
+    font-size: 1.05rem;
+}
+
+.dss-num-alert { color: #b91c1c !important; }
+.dss-sub { font-weight: 500 !important; color: #64748b !important; }
+
+.dss-attention-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.dss-attn-lbl {
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: #334155;
+}
+
+.dss-attn-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.dss-attn-pill {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    border: 1px solid #e2e8f0;
+}
+
+.dss-attn-pill.pill-low { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+.dss-attn-pill.pill-high { background: #fffbeb; color: #92400e; border-color: #fde68a; }
+.dss-attn-pill.pill-normal { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+
+.dss-alert-preview {
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: #fffbeb;
+    border: 1px solid #fde68a;
+    color: #78350f;
+    font-size: 0.84rem;
+}
+
+.soil-alerts-panel {
+    margin-top: 22px;
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 14px;
+    padding: 20px;
+    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+
+.soil-alerts-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 12px;
+    margin-bottom: 12px;
+}
+
+.soil-phase3-badge {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.soil-alerts-head h3 { margin: 6px 0 4px; font-size: 1.12rem; color: #0f172a; }
+.soil-alerts-head p { margin: 0; font-size: 0.86rem; color: #64748b; }
+
+.soil-alerts-actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.soil-alerts-list,
+.soil-retest-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.soil-alert-card,
+.soil-retest-card {
+    border: 1px solid #e2e8f0;
+    border-left: 4px solid #f59e0b;
+    border-radius: 10px;
+    padding: 14px 16px;
+    background: #ffffff;
+}
+
+.soil-alert-card.sev-high { border-left-color: #dc2626; }
+.soil-alert-card.sev-medium { border-left-color: #f59e0b; }
+.soil-alert-card.sev-low { border-left-color: #0284c7; }
+.soil-alert-card.is-resolved { opacity: 0.82; border-left-color: #16a34a; background: #f8fafc; }
+
+.sac-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+}
+
+.sac-title-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.sac-badges {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.soil-sev-badge {
+    font-size: 0.74rem;
+    font-weight: 700;
+    padding: 2px 9px;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.soil-sev-badge.sev-high { background: #fee2e2; color: #991b1b; }
+.soil-sev-badge.sev-medium { background: #fef3c7; color: #92400e; }
+.soil-sev-badge.sev-low { background: #e0f2fe; color: #075985; }
+
+.sac-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    font-size: 0.78rem;
+    color: #64748b;
+    margin-bottom: 6px;
+}
+
+.sac-desc {
+    margin: 0 0 8px;
+    font-size: 0.86rem;
+    color: #334155;
+}
+
+.sac-action-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 8px;
+    padding: 8px 10px;
+    font-size: 0.82rem;
+    color: #1e293b;
+    margin-bottom: 8px;
+}
+
+.sac-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.btn-soil-resolve {
+    background: #f0fdf4;
+    border: 1px solid #86efac;
+    color: #166534;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-soil-resolve:hover {
+    background: #dcfce7;
+}
+
+.soil-retest-block {
+    margin-top: 18px;
+    padding-top: 14px;
+    border-top: 1px dashed #cbd5e1;
+}
+
+.soil-retest-block h4 {
+    margin: 0 0 10px;
+    font-size: 0.96rem;
+    color: #0f172a;
+}
+
+.soil-subprefs-group {
+    margin-left: 16px;
+    margin-bottom: 10px;
+    padding: 10px 12px;
+    background: #f8fafc;
+    border-left: 3px solid #b45309;
+    border-radius: 0 8px 8px 0;
+}
+
+.soil-subprefs-group.is-disabled {
+    opacity: 0.5;
+}
+
+.soil-subprefs-label {
+    display: block;
+    font-size: 0.8rem;
+    font-weight: 700;
+    color: #78350f;
+    margin-bottom: 6px;
+}
+
+.soil-subprefs-note {
+    display: block;
+    margin-top: 4px;
+    font-size: 0.74rem;
+    color: #64748b;
+}
+
+
 
