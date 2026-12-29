@@ -50,6 +50,7 @@
             case "irrigation": return "💧";
             case "weather": return "🌦️";
             case "disease": return "🍃";
+            case "soil": return "🧪";
             default: return "🔔";
         }
     }
@@ -179,6 +180,7 @@
                 else if (n.category === "irrigation") linkLabel = t("view_irrigation_arrow", "View Irrigation →");
                 else if (n.category === "weather") linkLabel = t("check_weather_arrow", "Check Weather →");
                 else if (n.category === "disease") linkLabel = t("check_diagnosis_arrow", "Check Diagnosis →");
+                else if (n.category === "soil") linkLabel = t("view_soil_health_arrow", "View Soil Health →");
 
                 actionLinkHtml = `<a href="${escapeHtml(n.link)}" class="notif-link-btn">${escapeHtml(linkLabel)}</a>`;
             }
@@ -535,6 +537,16 @@
         });
     }
 
+    function syncSoilPrefGroupState() {
+        const master = document.getElementById("prefSoilAlerts");
+        const sel = document.getElementById("prefSoilRetestInterval");
+        const grp = document.getElementById("soilRetestPrefsGroup");
+        if (!master || !sel || !grp) return;
+        const enabled = !!master.checked;
+        sel.disabled = !enabled;
+        grp.classList.toggle("is-disabled", !enabled);
+    }
+
     /**
      * Notification Preferences
      */
@@ -558,6 +570,8 @@
                 const irrigCheck = document.getElementById("prefIrrigationAlerts");
                 const weathCheck = document.getElementById("prefWeatherAlerts");
                 const disCheck = document.getElementById("prefDiseaseReminders");
+                const soilCheck = document.getElementById("prefSoilAlerts");
+                const soilInterval = document.getElementById("prefSoilRetestInterval");
                 const pushCheck = document.getElementById("prefPushEnabled");
                 const rainCheck = document.getElementById("prefWeatherHeavyRain");
                 const tempCheck = document.getElementById("prefWeatherExtremeTemp");
@@ -568,12 +582,20 @@
                 if (irrigCheck) irrigCheck.checked = !!p.irrigation_alerts;
                 if (weathCheck) weathCheck.checked = !!p.weather_alerts;
                 if (disCheck) disCheck.checked = !!p.disease_reminders;
+                if (soilCheck) soilCheck.checked = p.soil_alerts !== false;
+                if (soilInterval && p.soil_retest_interval_days) {
+                    const strVal = String(p.soil_retest_interval_days);
+                    if ([...soilInterval.options].some((o) => o.value === strVal)) {
+                        soilInterval.value = strVal;
+                    }
+                }
                 if (pushCheck) pushCheck.checked = !!p.push_enabled;
                 if (rainCheck) rainCheck.checked = p.weather_heavy_rain !== false;
                 if (tempCheck) tempCheck.checked = p.weather_extreme_temp !== false;
                 if (windCheck) windCheck.checked = p.weather_strong_wind !== false;
                 if (dryCheck) dryCheck.checked = p.weather_dry_conditions !== false;
                 syncWeatherCategoryGroupState();
+                syncSoilPrefGroupState();
             }
 
             modal.style.display = "flex";
@@ -598,6 +620,8 @@
             weather_strong_wind: document.getElementById("prefWeatherStrongWind")?.checked ?? true,
             weather_dry_conditions: document.getElementById("prefWeatherDryConditions")?.checked ?? true,
             disease_reminders: document.getElementById("prefDiseaseReminders")?.checked ?? true,
+            soil_alerts: document.getElementById("prefSoilAlerts")?.checked ?? true,
+            soil_retest_interval_days: Number(document.getElementById("prefSoilRetestInterval")?.value || 180),
             push_enabled: pushEnabled
         };
 
@@ -697,6 +721,11 @@
         const weathMaster = document.getElementById("prefWeatherAlerts");
         if (weathMaster) {
             weathMaster.addEventListener("change", syncWeatherCategoryGroupState);
+        }
+
+        const soilMaster = document.getElementById("prefSoilAlerts");
+        if (soilMaster) {
+            soilMaster.addEventListener("change", syncSoilPrefGroupState);
         }
 
         // Push Checkbox user prompt

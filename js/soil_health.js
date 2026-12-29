@@ -12,6 +12,9 @@
     let soilStatusContext = null;
     let currentAnalysis = null;
     let currentRecommendation = null;
+    let soilAlertsPayload = null;
+    let soilDashboardPayload = null;
+    let soilAlertStatusFilter = "active";
     let isSaving = false;
 
     const SOIL_TYPES = [
@@ -889,9 +892,338 @@
         if (panel) panel.scrollIntoView({ behavior: "smooth", block: "start" });
     }
 
+    function getLocalizedSeverity(sev) {
+        if (sev === "High") return { cls: "high", label: t("soil_sev_high", "High") };
+        if (sev === "Low") return { cls: "low", label: t("soil_sev_low", "Low") };
+        return { cls: "medium", label: t("soil_sev_medium", "Medium") };
+    }
+
+    function renderDashboardSoilSummaryCard(data) {
+        const body = document.getElementById("dashSoilSummaryBody");
+        if (!body) return;
+
+        if (!data || !data.has_records) {
+            body.innerHTML = `
+                <div class="dss-empty">
+                    <span>🧪</span>
+                    <div>
+                        <strong>${escapeHtml(t("dash_soil_empty_title", "No Soil Test Records Recorded Yet"))}</strong>
+                        <p>${escapeHtml(t("dash_soil_empty_desc", "Record your laboratory soil test report in Soil Health below to monitor nutrient issues, alerts, and retesting dates."))}</p>
+                    </div>
+                </div>
+            `;
+            return;
+        }
+
+        const ov = data.overall_soil_status
+            ? getLocalizedOverallStatus(data.overall_soil_status)
+            : { cls: "soil-overall-moderate", label: t("soil_status_not_tested", "Not tested") };
+
+        const attn = Array.isArray(data.attention_nutrients) ? data.attention_nutrients : [];
+        const attnHtml = attn.length > 0
+            ? attn.map((n) => {
+                const st = getLocalizedParamStatus(n.status);
+                return `<span class="dss-attn-pill pill-${st.cls}">${escapeHtml(n.label)}: ${escapeHtml(String(n.value))}${n.unit ? ` ${escapeHtml(n.unit)}` : ""} (${escapeHtml(st.label)})</span>`;
+            }).join("")
+            : `<span class="dss-attn-pill pill-normal">✅ ${escapeHtml(t("dash_soil_no_issues", "No nutrient issues on latest test"))}</span>`;
+
+        const alerts = Array.isArray(data.active_alerts) ? data.active_alerts : [];
+        const retests = Array.isArray(data.retest_reminders) ? data.retest_reminders : [];
+
+        const previewHtml = alerts.length > 0
+            ? `<div class="dss-alert-preview"><span>⚠️</span> <strong>${escapeHtml(alerts[0].title)}</strong>${alerts.length > 1 ? ` <small>(+${alerts.length - 1} ${escapeHtml(t("lbl_more", "more"))})</small>` : ""}</div>`
+            : (retests.length > 0
+                ? `<div class="dss-alert-preview"><span>🗓️</span> <strong>${escapeHtml(retests[0].title)}</strong></div>`
+                : "");
+
+        body.innerHTML = `
+            <div class="dss-metrics-row">
+                <div class="dss-metric-box">
+                    <small>${escapeHtml(t("dash_soil_latest_date", "Latest Soil Test"))}</small>
+                    <strong>📅 ${escapeHtml(data.latest_testing_date || "—")}</strong>
+                    ${data.latest_farm_name ? `<small class="dss-sub">${escapeHtml(data.latest_farm_name)}</small>` : ""}
+                </div>
+                <div class="dss-metric-box">
+                    <small>${escapeHtml(t("dash_soil_overall_status", "Overall Soil Status"))}</small>
+                    <span class="soil-overall-badge ${ov.cls}">${escapeHtml(ov.label)}</span>
+                </div>
+                <div class="dss-metric-box">
+                    <small>${escapeHtml(t("dash_soil_active_alerts", "Active Soil Alerts"))}</small>
+                    <strong class="dss-num-alert" id="dashSoilAlertsCount">${Number(data.active_alerts_count || 0)}</strong>
+                    <small class="dss-sub">${Number(data.unread_alerts_count || 0)} ${escapeHtml(t("dwa_cnt_unread", "Unread"))}</small>
+                </div>
+                <div class="dss-metric-box">
+                    <small>${escapeHtml(t("dash_soil_retest_reminders", "Retesting Reminders"))}</small>
+                    <strong id="dashSoilRemindersCount">${Number(data.upcoming_retest_reminders_count || 0)}</strong>
+                    <small class="dss-sub">${escapeHtml(t("dash_soil_interval_prefix", "Interval"))}: ${Number(data.retest_interval_days || 180)}d</small>
+                </div>
+            </div>
+            <div class="dss-attention-row">
+                <span class="dss-attn-lbl">${escapeHtml(t("dash_soil_attention_lbl", "Nutrients Requiring Attention"))}:</span>
+                <div class="dss-attn-pills">${attnHtml}</div>
+            </div>
+            ${previewHtml}
+        `;
+    }
+
+    function renderSoilAlertsPanel(payload) {
+        const countsBar = document.getElementById("soilAlertsCountsBar");
+        const listEl = document.getElementById("soilAlertsList");
+        const retestBlock = document.getElementById("soilRetestRemindersBlock");
+        const retestListEl = document.getElementById("soilRetestRemindersList");
+        if (!listEl) return;
+
+        const counts = (payload && payload.counts) || {};
+        if (countsBar) {
+            countsBar.innerHTML = `
+                <span class="dwa-count-pill count-active">${escapeHtml(t("dwa_cnt_active", "Active"))}: <strong id="soilAlertsActiveCnt">${Number(counts.active_alerts || 0)}</strong></span>
+                <span class="dwa-count-pill count-unread">${escapeHtml(t("dwa_cnt_unread", "Unread"))}: <strong id="soilAlertsUnreadCnt">${Number(counts.unread_alerts || 0)}</strong></span>
+                <span class="dwa-count-pill count-resolved">${escapeHtml(t("dwa_cnt_resolved", "Resolved"))}: <strong id="soilAlertsResolvedCnt">${Number(counts.resolved_alerts || 0)}</strong></span>
+            `;
+        }
+
+        const alerts = Array.isArray(payload && payload.alerts) ? payload.alerts : [];
+        if (!alerts.length) {
+            const emptyMsg = soilAlertStatusFilter === "resolved"
+                ? t("soil_no_resolved_alerts", "No resolved soil alerts recorded yet.")
+                : t("soil_no_active_alerts", "No active soil health alerts. Alerts appear when recorded parameters fall outside normal thresholds.");
+            listEl.innerHTML = `
+                <div class="dwa-empty-state">
+                    <span>✅</span>
+                    <span>${escapeHtml(emptyMsg)}</span>
+                </div>
+            `;
+        } else {
+            listEl.innerHTML = alerts.map((a) => {
+                const sev = getLocalizedSeverity(a.severity);
+                const isRes = a.status === "resolved" || a.status === "completed";
+                const statusBadge = isRes
+                    ? `<span class="dwa-status-pill status-resolved">✅ ${escapeHtml(t("dwa_status_resolved", "Resolved"))}</span>`
+                    : `<span class="dwa-status-pill status-active">⚡ ${escapeHtml(t("dwa_status_active", "Active"))}</span>`;
+                const readBtn = !isRes
+                    ? `<button type="button" class="btn-dwa-toggle" onclick="window.SoilHealth.toggleAlertRead(${a.id}, ${!a.is_read})">${a.is_read ? escapeHtml(t("mark_as_unread", "Mark Unread")) : `✓ ${escapeHtml(t("mark_as_read", "Mark Read"))}`}</button>`
+                    : "";
+                const resolveBtn = !isRes
+                    ? `<button type="button" class="btn-soil-resolve" onclick="window.SoilHealth.resolveAlert(${a.id})">✅ ${escapeHtml(t("btn_resolve_alert", "Resolve"))}</button>`
+                    : "";
+
+                return `
+                    <div class="soil-alert-card sev-${sev.cls} ${a.is_read ? "is-read" : "is-unread"} ${isRes ? "is-resolved" : ""}" data-soil-alert-id="${a.id}">
+                        <div class="sac-top">
+                            <div class="sac-title-row">
+                                ${!a.is_read && !isRes ? `<span class="dwa-unread-dot"></span>` : ""}
+                                <strong>🧪 ${escapeHtml(a.title)}</strong>
+                                ${a.farm_name ? `<span class="cwr-stage-chip">🏡 ${escapeHtml(a.farm_name)}</span>` : ""}
+                            </div>
+                            <div class="sac-badges">
+                                ${statusBadge}
+                                <span class="soil-sev-badge sev-${sev.cls}">${escapeHtml(sev.label)}</span>
+                            </div>
+                        </div>
+                        <div class="sac-meta">
+                            <span>📌 ${escapeHtml(t("lbl_affected_param", "Parameter"))}: <strong>${escapeHtml(a.parameter)}</strong></span>
+                            ${a.testing_date ? `<span>📅 ${escapeHtml(t("th_soil_date", "Testing Date"))}: ${escapeHtml(a.testing_date)}</span>` : ""}
+                            ${a.created_at ? `<span>🕒 ${escapeHtml(a.created_at.slice(0, 10))}</span>` : ""}
+                        </div>
+                        <p class="sac-desc">${escapeHtml(a.description || "")}</p>
+                        <div class="sac-action-box">💡 <strong>${escapeHtml(t("lbl_recommended_action", "Recommended Action"))}:</strong> ${escapeHtml(a.recommended_action || "")}</div>
+                        <div class="sac-footer">
+                            <button type="button" class="dwa-link-btn" onclick="window.SoilHealth.analyzeRecord(${a.record_id})">🔬 ${escapeHtml(t("btn_view_soil_analysis", "View Analysis →"))}</button>
+                            <div style="display:flex; gap:6px; flex-wrap:wrap;">${readBtn}${resolveBtn}</div>
+                        </div>
+                    </div>
+                `;
+            }).join("");
+        }
+
+        const reminders = Array.isArray(payload && payload.reminders) ? payload.reminders : [];
+        if (retestBlock && retestListEl) {
+            if (!reminders.length) {
+                retestBlock.style.display = "none";
+            } else {
+                retestBlock.style.display = "block";
+                retestListEl.innerHTML = reminders.map((rem) => {
+                    const sev = getLocalizedSeverity(rem.severity);
+                    const done = rem.status === "completed" || rem.status === "resolved";
+                    const post = rem.status === "postponed";
+                    const stPill = done
+                        ? `<span class="dwa-status-pill status-resolved">✅ ${escapeHtml(t("soil_rem_completed", "Completed"))}</span>`
+                        : (post
+                            ? `<span class="dwa-status-pill">⏳ ${escapeHtml(t("soil_rem_postponed", "Postponed"))} (${escapeHtml(rem.postponed_until || "")})</span>`
+                            : `<span class="dwa-status-pill status-active">🗓️ ${escapeHtml(t("soil_rem_due", "Due"))}: ${escapeHtml(rem.due_date || "")}</span>`);
+
+                    const actionsHtml = !done
+                        ? `
+                            <button type="button" class="btn-soil-resolve" onclick="window.SoilHealth.completeReminder(${rem.id})">✅ ${escapeHtml(t("btn_complete_reminder", "Mark Completed"))}</button>
+                            <button type="button" class="btn-dwa-toggle" onclick="window.SoilHealth.postponeReminder(${rem.id}, 14)">⏳ ${escapeHtml(t("btn_postpone_14d", "Postpone 14d"))}</button>
+                        `
+                        : "";
+
+                    return `
+                        <div class="soil-retest-card" data-retest-id="${rem.id}">
+                            <div class="sac-top">
+                                <strong>${escapeHtml(rem.title)}</strong>
+                                <div class="sac-badges">
+                                    ${stPill}
+                                    <span class="soil-sev-badge sev-${sev.cls}">${escapeHtml(sev.label)}</span>
+                                </div>
+                            </div>
+                            <p class="sac-desc">${escapeHtml(rem.retest_reason || rem.description || "")}</p>
+                            <div class="sac-footer">
+                                <span style="font-size:0.8rem; color:#475569;">${escapeHtml(rem.recommended_action || "")}</span>
+                                <div style="display:flex; gap:6px; flex-wrap:wrap;">${actionsHtml}</div>
+                            </div>
+                        </div>
+                    `;
+                }).join("");
+            }
+        }
+    }
+
+    async function loadAlertsAndDashboardSummary() {
+        const token = getAuthToken();
+        if (!token) return;
+
+        try {
+            const [dashRes, alertsRes] = await Promise.all([
+                fetch("/api/soil-health/dashboard-summary", {
+                    cache: "no-store",
+                    headers: { "Authorization": `Bearer ${token}` }
+                }),
+                fetch(`/api/soil-health/alerts?status=${encodeURIComponent(soilAlertStatusFilter)}`, {
+                    cache: "no-store",
+                    headers: { "Authorization": `Bearer ${token}` }
+                })
+            ]);
+
+            const dashData = await parseJsonSafe(dashRes);
+            if (dashRes.ok && dashData.status === "success") {
+                soilDashboardPayload = dashData;
+                renderDashboardSoilSummaryCard(dashData);
+            }
+
+            const alertsData = await parseJsonSafe(alertsRes);
+            if (alertsRes.ok && alertsData.status === "success") {
+                soilAlertsPayload = alertsData;
+                renderSoilAlertsPanel(alertsData);
+            }
+        } catch (err) {
+            console.warn("Could not load soil alerts & dashboard summary:", err);
+        }
+    }
+
+    async function syncAlertsNow() {
+        const token = getAuthToken();
+        if (!token) return;
+        try {
+            const res = await fetch("/api/soil-health/alerts/sync", {
+                method: "POST",
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            const data = await parseJsonSafe(res);
+            if (res.ok && data.status === "success") {
+                await loadAlertsAndDashboardSummary();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to sync soil alerts:", err);
+        }
+    }
+
+    async function toggleAlertRead(alertId, markRead) {
+        const token = getAuthToken();
+        if (!token || !alertId) return;
+        try {
+            const res = await fetch(`/api/soil-health/alerts/${alertId}/read`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ is_read: !!markRead })
+            });
+            if (res.ok) {
+                await loadAlertsAndDashboardSummary();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to toggle soil alert read state:", err);
+        }
+    }
+
+    async function resolveAlert(alertId) {
+        const token = getAuthToken();
+        if (!token || !alertId) return;
+        try {
+            const res = await fetch(`/api/soil-health/alerts/${alertId}/resolve`, {
+                method: "PATCH",
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (res.ok) {
+                await loadAlertsAndDashboardSummary();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to resolve soil alert:", err);
+        }
+    }
+
+    async function completeReminder(reminderId) {
+        const token = getAuthToken();
+        if (!token || !reminderId) return;
+        try {
+            const res = await fetch(`/api/soil-health/reminders/${reminderId}/complete`, {
+                method: "PATCH",
+                headers: { "Authorization": `Bearer ${token}` }
+            });
+            if (res.ok) {
+                await loadAlertsAndDashboardSummary();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to complete retest reminder:", err);
+        }
+    }
+
+    async function postponeReminder(reminderId, days = 14) {
+        const token = getAuthToken();
+        if (!token || !reminderId) return;
+        try {
+            const res = await fetch(`/api/soil-health/reminders/${reminderId}/postpone`, {
+                method: "PATCH",
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${token}`
+                },
+                body: JSON.stringify({ days })
+            });
+            if (res.ok) {
+                await loadAlertsAndDashboardSummary();
+                if (window.agriSmartNotifications) {
+                    window.agriSmartNotifications.loadUnreadCount();
+                    window.agriSmartNotifications.loadNotifications();
+                }
+            }
+        } catch (err) {
+            console.error("Failed to postpone retest reminder:", err);
+        }
+    }
+
     async function reload() {
         await Promise.all([loadSummary(), loadRecords()]);
-        await loadSoilStatusAndAnalysis();
+        await Promise.all([loadSoilStatusAndAnalysis(), loadAlertsAndDashboardSummary()]);
     }
 
     function bindEvents() {
@@ -925,6 +1257,29 @@
         const analyzeBtn = document.getElementById("btnAnalyzeSoilCrop");
         if (analyzeBtn) {
             analyzeBtn.addEventListener("click", () => runCropRecommendations(true));
+        }
+
+        document.querySelectorAll("#soilHealthAlertsPanel .cwr-filter-btn").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                document.querySelectorAll("#soilHealthAlertsPanel .cwr-filter-btn").forEach((b) => b.classList.remove("active"));
+                btn.classList.add("active");
+                soilAlertStatusFilter = btn.getAttribute("data-status") || "active";
+                loadAlertsAndDashboardSummary();
+            });
+        });
+
+        const syncBtn1 = document.getElementById("btnSyncSoilAlertsPanel");
+        const syncBtn2 = document.getElementById("btnDashSyncSoilAlerts");
+        if (syncBtn1) syncBtn1.addEventListener("click", syncAlertsNow);
+        if (syncBtn2) syncBtn2.addEventListener("click", syncAlertsNow);
+
+        const soilPrefsBtn = document.getElementById("btnSoilAlertPrefs");
+        if (soilPrefsBtn) {
+            soilPrefsBtn.addEventListener("click", () => {
+                if (window.agriSmartNotifications && window.agriSmartNotifications.openPreferencesModal) {
+                    window.agriSmartNotifications.openPreferencesModal();
+                }
+            });
         }
 
         const form = document.getElementById("soilTestForm");
@@ -961,6 +1316,10 @@
             await loadSoilStatusAndAnalysis();
         });
 
+        window.addEventListener("notificationsUpdated", async () => {
+            await loadAlertsAndDashboardSummary();
+        });
+
         window.addEventListener("languageChanged", () => {
             populateFarmSelectors();
             populateSoilTypeDropdowns();
@@ -969,6 +1328,8 @@
             renderRecordsTable();
             if (currentAnalysis) renderAnalysisOverview(currentAnalysis);
             if (currentRecommendation) renderRecommendationsPanel(currentRecommendation);
+            if (soilDashboardPayload) renderDashboardSoilSummaryCard(soilDashboardPayload);
+            if (soilAlertsPayload) renderSoilAlertsPanel(soilAlertsPayload);
         });
     }
 
@@ -995,6 +1356,11 @@
         deleteRecord,
         analyzeRecord,
         loadAnalysisForRecord,
-        runCropRecommendations
+        runCropRecommendations,
+        syncAlertsNow,
+        toggleAlertRead,
+        resolveAlert,
+        completeReminder,
+        postponeReminder
     };
 })();
