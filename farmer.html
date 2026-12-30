@@ -651,6 +651,39 @@
                 </a>
 
 
+                <!-- SMART MANDI MARKET PRICES (FEATURE UPGRADE 12 - PHASE 1) -->
+
+                <a href="#marketPricesSection" class="dashboard-card" id="marketPricesDashboardCard">
+
+                    <div class="dashboard-card-icon" style="background: rgba(21, 128, 61, 0.12); color: #15803d;">
+                        🏛️
+                    </div>
+
+                    <div class="dashboard-card-content">
+
+                        <div class="card-title-row">
+
+                            <h3 data-i18n="market_card_title">
+                                Mandi Market Prices
+                            </h3>
+
+                            <span class="notification-card-badge" id="cardMarketPriceBadge" style="display:none; background:#15803d; color:#fff;">0</span>
+
+                        </div>
+
+                        <p data-i18n="market_card_desc">
+                            Check official Agmarknet agricultural commodity rates across Indian mandis by crop, state, and district.
+                        </p>
+
+                        <span class="card-link" data-i18n="market_card_link">
+                            View Market Prices →
+                        </span>
+
+                    </div>
+
+                </a>
+
+
                 <!-- FARMER ASSISTANT -->
 
                 <a href="#assistant" class="dashboard-card">
@@ -3328,6 +3361,138 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
 
 
         <!-- =================================================
+             SMART MANDI MARKET PRICES (FEATURE UPGRADE 12 - PHASE 1)
+        ================================================== -->
+
+        <section class="market-prices-section" id="marketPricesSection">
+            <div class="market-section-header">
+                <div class="section-title-wrap">
+                    <span class="dashboard-label" data-i18n="badge_market_prices">🏛️ INDIAN MANDI RATES</span>
+                    <h2 data-i18n="market_prices_heading">Mandi Market Prices</h2>
+                    <p data-i18n="market_prices_subheading">Explore recorded agricultural commodity prices (₹/Quintal) across Indian APMC mandis sourced via Agmarknet / data.gov.in.</p>
+                </div>
+                <div class="market-header-actions">
+                    <button type="button" class="btn-farm-action btn-sync-market" id="btnSyncMarketPrices" data-i18n="btn_sync_market">🔄 Sync Live Rates</button>
+                </div>
+            </div>
+
+            <!-- DATA SOURCE & FRESHNESS BANNER -->
+            <div id="marketSourceStatusBanner" class="market-source-banner status-unavailable"></div>
+            <div id="marketSyncNotice" class="market-sync-notice" style="display:none;" role="status"></div>
+
+            <!-- SUMMARY KPI CARDS -->
+            <div class="plan-summary-grid market-kpi-grid">
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#dcfce7; color:#15803d;">📊</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiMarketTotalRecords">0</span>
+                        <span class="summary-label" data-i18n="kpi_mkt_total_records">Recorded Price Entries</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#fef3c7; color:#b45309;">🌾</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiMarketCommodities">0</span>
+                        <span class="summary-label" data-i18n="kpi_mkt_commodities">Commodities</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#e0f2fe; color:#0369a1;">🏪</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiMarketCount">0</span>
+                        <span class="summary-label" data-i18n="kpi_mkt_markets">Mandis Covered</span>
+                    </div>
+                </div>
+                <div class="plan-summary-card">
+                    <div class="summary-icon" style="background:#f3e8ff; color:#7e22ce;">📅</div>
+                    <div class="summary-info">
+                        <span class="summary-count" id="kpiMarketLatestDate">—</span>
+                        <span class="summary-label" data-i18n="kpi_mkt_latest_date">Latest Arrival Date</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- SEARCH & FILTER TOOLBAR -->
+            <div class="inventory-toolbar-card market-toolbar-card">
+                <div class="market-filters-grid">
+                    <div class="filter-group">
+                        <label for="marketSearchInput" data-i18n="lbl_mkt_search">Search Crop or Mandi</label>
+                        <input type="text" id="marketSearchInput" class="form-control" maxlength="100" data-i18n-placeholder="ph_mkt_search" placeholder="e.g. Onion, Lasalgaon, Pune">
+                    </div>
+                    <div class="filter-group">
+                        <label for="marketFilterCommodity" data-i18n="lbl_mkt_commodity">Crop / Commodity</label>
+                        <select id="marketFilterCommodity" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="marketFilterState" data-i18n="lbl_mkt_state">State</label>
+                        <select id="marketFilterState" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="marketFilterDistrict" data-i18n="lbl_mkt_district">District</label>
+                        <select id="marketFilterDistrict" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="marketFilterMarket" data-i18n="lbl_mkt_market">Mandi / Market</label>
+                        <select id="marketFilterMarket" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="marketFilterDate" data-i18n="lbl_mkt_date">Arrival Date</label>
+                        <input type="date" id="marketFilterDate" class="form-control">
+                    </div>
+                </div>
+                <div class="market-filter-actions">
+                    <button type="button" class="btn-secondary" id="btnClearMarketFilters" data-i18n="btn_clear_filters">Clear Filters</button>
+                    <button type="button" class="btn-primary" id="btnApplyMarketFilters" data-i18n="btn_search_market">🔍 Search Prices</button>
+                </div>
+            </div>
+
+            <!-- LOADING / ERROR STATES -->
+            <div id="marketLoadingState" class="market-state-box" style="display:none;">
+                <span>⏳</span>
+                <span data-i18n="mkt_loading_prices">Loading market price records...</span>
+            </div>
+            <div id="marketErrorState" class="soil-alert-banner soil-alert-error" style="display:none;" role="alert">
+                <span id="marketErrorMsg"></span>
+            </div>
+
+            <!-- MARKET PRICES TABLE & EMPTY STATE -->
+            <div class="inventory-table-card market-table-card">
+                <div class="table-responsive" id="marketPricesTableWrap" style="display:none;">
+                    <table class="inventory-table market-prices-table" id="marketPricesTable">
+                        <thead>
+                            <tr>
+                                <th data-i18n="th_mkt_commodity">Commodity &amp; Variety</th>
+                                <th data-i18n="th_mkt_market">Mandi / Location</th>
+                                <th data-i18n="th_mkt_min">Min Price</th>
+                                <th data-i18n="th_mkt_modal">Modal Price</th>
+                                <th data-i18n="th_mkt_max">Max Price</th>
+                                <th data-i18n="th_mkt_date">Arrival Date</th>
+                                <th data-i18n="th_mkt_source">Source</th>
+                                <th data-i18n="th_actions" style="text-align:right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="marketPricesTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div id="marketEmptyState" class="inventory-empty-state" style="display:flex;">
+                    <span class="empty-icon">🏛️</span>
+                    <div>
+                        <strong data-i18n="mkt_empty_title" style="display:block; margin-bottom:4px;">No Market Price Records Available</strong>
+                        <p data-i18n="mkt_empty_msg">No recorded mandi rates match your filters or the database has not been synchronized yet. AgriSmart never displays fabricated prices.</p>
+                    </div>
+                </div>
+
+                <div id="marketPaginationBar" class="market-pagination-bar" style="display:none;">
+                    <button type="button" class="btn-secondary" id="marketPrevPageBtn" data-i18n="btn_prev_page">← Previous</button>
+                    <span id="marketPageInfo" class="market-page-info"></span>
+                    <button type="button" class="btn-secondary" id="marketNextPageBtn" data-i18n="btn_next_page">Next →</button>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- =================================================
              FARMER ASSISTANT
         ================================================== -->
 
@@ -4987,6 +5152,20 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
             </div>
         </div>
 
+        <!-- 12. VIEW MANDI PRICE DETAILS MODAL (FEATURE UPGRADE 12 - PHASE 1) -->
+        <div class="farm-modal-backdrop" id="marketPriceDetailModal" aria-hidden="true">
+            <div class="farm-modal-dialog" style="max-width: 580px;">
+                <div class="modal-header">
+                    <h3 id="marketDetailModalTitle" data-i18n="modal_mkt_detail_title">Mandi Price Record Details</h3>
+                    <button type="button" class="modal-close-btn" id="btnCloseMarketDetail" aria-label="Close modal">✕</button>
+                </div>
+                <div class="modal-body" id="marketPriceDetailBody" style="padding: 18px 20px;"></div>
+                <div class="modal-actions" style="border-top: 1px solid #e2e8f0; padding: 14px 20px;">
+                    <button type="button" class="btn-primary modal-close-btn" id="btnDismissMarketDetail" data-i18n="btn_close">Close</button>
+                </div>
+            </div>
+        </div>
+
     </main>
 
 
@@ -5002,6 +5181,7 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
     <script src="js/reports.js"></script>
     <script src="js/crop_planning.js"></script>
     <script src="js/soil_health.js"></script>
+    <script src="js/market_prices.js"></script>
     <script src="js/weather_advisory.js"></script>
     <script src="js/mobile-nav.js"></script>
     <script src="js/scroll-reveal.js"></script>
