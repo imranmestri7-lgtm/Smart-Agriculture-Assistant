@@ -3489,6 +3489,173 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
                     <button type="button" class="btn-secondary" id="marketNextPageBtn" data-i18n="btn_next_page">Next →</button>
                 </div>
             </div>
+
+            <!-- PHASE 2: MANDI MARKET COMPARISON PANEL -->
+            <div class="market-subpanel" id="marketComparisonPanel">
+                <div class="market-subpanel-head">
+                    <div>
+                        <span class="soil-phase2-badge" data-i18n="badge_mkt_compare">⚖️ MANDI COMPARISON</span>
+                        <h3 data-i18n="mkt_compare_heading">Multi-Mandi Price Comparison</h3>
+                        <p data-i18n="mkt_compare_subheading">Compare compatible varieties and units of a commodity across recorded APMC mandis.</p>
+                    </div>
+                </div>
+
+                <div class="market-compare-filters">
+                    <div class="filter-group">
+                        <label for="mktCompareCommodity" data-i18n="lbl_mkt_commodity">Crop / Commodity</label>
+                        <select id="mktCompareCommodity" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktCompareVariety" data-i18n="lbl_mkt_variety">Variety</label>
+                        <select id="mktCompareVariety" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktCompareUnit" data-i18n="lbl_mkt_unit">Price Unit</label>
+                        <select id="mktCompareUnit" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktCompareState" data-i18n="lbl_mkt_state">State</label>
+                        <select id="mktCompareState" class="form-control"></select>
+                    </div>
+                    <div class="filter-group mkt-compare-btn-wrap">
+                        <button type="button" class="btn-primary" id="btnRunMarketCompare" data-i18n="btn_compare_markets">⚖️ Compare Mandis</button>
+                    </div>
+                </div>
+
+                <div id="mktCompareNotice" class="market-sync-notice is-warning" style="display:none;" role="status"></div>
+                <div id="mktCompareCards" class="mkt-analytics-cards" style="display:none;"></div>
+
+                <div class="table-responsive" id="mktCompareTableWrap" style="display:none;">
+                    <table class="inventory-table market-prices-table">
+                        <thead>
+                            <tr>
+                                <th data-i18n="th_mkt_market">Mandi / Location</th>
+                                <th data-i18n="lbl_mkt_variety">Variety</th>
+                                <th data-i18n="th_mkt_min">Min Price</th>
+                                <th data-i18n="th_mkt_modal">Modal Price</th>
+                                <th data-i18n="th_mkt_max">Max Price</th>
+                                <th data-i18n="lbl_mkt_unit">Unit</th>
+                                <th data-i18n="th_mkt_date">Arrival Date</th>
+                                <th data-i18n="th_mkt_source">Source</th>
+                            </tr>
+                        </thead>
+                        <tbody id="mktCompareTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div id="mktCompareEmpty" class="inventory-empty-state" style="display:flex;">
+                    <span class="empty-icon">⚖️</span>
+                    <div>
+                        <strong data-i18n="mkt_compare_empty_title" style="display:block; margin-bottom:4px;">Select a Commodity to Compare Mandis</strong>
+                        <p data-i18n="mkt_compare_empty_desc">Choose a commodity above to view price spread and compatibility checks across recorded APMC markets.</p>
+                    </div>
+                </div>
+
+                <div id="mktCompareDisclaimer" class="soil-disclaimer-box" style="display:none;"></div>
+            </div>
+
+            <!-- PHASE 2: HISTORICAL PRICE TRACKING, ANALYTICS & CHARTS -->
+            <div class="market-subpanel" id="marketAnalyticsHistoryPanel">
+                <div class="market-subpanel-head">
+                    <div>
+                        <span class="soil-phase3-badge" data-i18n="badge_mkt_analytics">📈 TRENDS &amp; HISTORY</span>
+                        <h3 data-i18n="mkt_history_heading">Historical Price Tracking &amp; Analytics</h3>
+                        <p data-i18n="mkt_history_subheading">Analyze recorded price ranges, averages, and changes across dates without fabricated or predictive figures.</p>
+                    </div>
+                </div>
+
+                <div class="market-history-controls">
+                    <div class="filter-group">
+                        <label for="mktHistoryCommodity" data-i18n="lbl_mkt_commodity">Crop / Commodity</label>
+                        <select id="mktHistoryCommodity" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktHistoryMarket" data-i18n="lbl_mkt_market">Mandi / Market</label>
+                        <select id="mktHistoryMarket" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktHistoryVariety" data-i18n="lbl_mkt_variety">Variety</label>
+                        <select id="mktHistoryVariety" class="form-control"></select>
+                    </div>
+                    <div class="filter-group">
+                        <label for="mktHistoryUnit" data-i18n="lbl_mkt_unit">Price Unit</label>
+                        <select id="mktHistoryUnit" class="form-control"></select>
+                    </div>
+                </div>
+
+                <div class="mkt-period-bar">
+                    <span class="mkt-period-lbl" data-i18n="lbl_mkt_period">Period:</span>
+                    <div class="cwr-filter-pills" id="mktPeriodPills">
+                        <button type="button" class="cwr-filter-btn" data-period="7d" data-i18n="mkt_period_7d">Last 7 Days</button>
+                        <button type="button" class="cwr-filter-btn active" data-period="30d" data-i18n="mkt_period_30d">Last 30 Days</button>
+                        <button type="button" class="cwr-filter-btn" data-period="90d" data-i18n="mkt_period_90d">Last 3 Months</button>
+                        <button type="button" class="cwr-filter-btn" data-period="all" data-i18n="dwa_tab_all">All</button>
+                        <button type="button" class="cwr-filter-btn" data-period="custom" data-i18n="mkt_period_custom">Custom Range</button>
+                    </div>
+                    <div id="mktCustomDateRangeWrap" class="mkt-custom-dates" style="display:none;">
+                        <input type="date" id="mktHistStartDate" class="form-control" aria-label="Start date">
+                        <span>→</span>
+                        <input type="date" id="mktHistEndDate" class="form-control" aria-label="End date">
+                        <button type="button" class="btn-primary" id="btnApplyHistCustomDates" data-i18n="btn_apply">Apply</button>
+                    </div>
+                </div>
+
+                <div id="mktAnalyticsNotice" class="market-sync-notice is-warning" style="display:none;" role="status"></div>
+                <div id="mktAnalyticsCards" class="mkt-analytics-cards" style="display:none;"></div>
+
+                <!-- INTERACTIVE SVG CHARTS -->
+                <div class="mkt-charts-grid" id="marketChartsGrid">
+                    <div class="chart-box mkt-chart-card">
+                        <div class="mkt-chart-head">
+                            <h4 data-i18n="mkt_chart_trend_title">Modal, Min &amp; Max Price Trend</h4>
+                            <span id="mktTrendHoverReadout" class="mkt-hover-pill"></span>
+                        </div>
+                        <div id="mktTrendChartBox" class="chart-container mkt-svg-wrap"></div>
+                    </div>
+                    <div class="chart-box mkt-chart-card">
+                        <div class="mkt-chart-head">
+                            <h4 data-i18n="mkt_chart_bar_title">Market-Wise Price Comparison</h4>
+                            <span id="mktBarHoverReadout" class="mkt-hover-pill"></span>
+                        </div>
+                        <div id="mktMarketBarChartBox" class="chart-container mkt-svg-wrap"></div>
+                    </div>
+                </div>
+
+                <!-- HISTORICAL PRICE TABLE -->
+                <div class="table-responsive" id="mktHistoryTableWrap" style="display:none; margin-top:16px;">
+                    <table class="inventory-table market-prices-table">
+                        <thead>
+                            <tr>
+                                <th data-i18n="th_mkt_date">Arrival Date</th>
+                                <th data-i18n="th_mkt_market">Mandi / Market</th>
+                                <th data-i18n="lbl_mkt_variety">Variety</th>
+                                <th data-i18n="th_mkt_min">Min Price</th>
+                                <th data-i18n="th_mkt_modal">Modal Price</th>
+                                <th data-i18n="th_mkt_max">Max Price</th>
+                                <th data-i18n="lbl_mkt_unit">Unit</th>
+                                <th data-i18n="th_mkt_source">Source</th>
+                            </tr>
+                        </thead>
+                        <tbody id="mktHistoryTableBody"></tbody>
+                    </table>
+                </div>
+
+                <div id="mktHistoryEmpty" class="inventory-empty-state" style="display:flex; margin-top:12px;">
+                    <span class="empty-icon">📈</span>
+                    <div>
+                        <strong data-i18n="mkt_history_empty_title" style="display:block; margin-bottom:4px;">No Historical Price Records Available</strong>
+                        <p data-i18n="mkt_history_empty_desc">No stored historical mandi entries match this crop, market, and date range.</p>
+                    </div>
+                </div>
+
+                <div id="mktHistPaginationBar" class="market-pagination-bar" style="display:none;">
+                    <button type="button" class="btn-secondary" id="mktHistPrevBtn" data-i18n="btn_prev_page">← Previous</button>
+                    <span id="mktHistPageInfo" class="market-page-info"></span>
+                    <button type="button" class="btn-secondary" id="mktHistNextBtn" data-i18n="btn_next_page">Next →</button>
+                </div>
+
+                <div id="mktHistoryDisclaimer" class="soil-disclaimer-box" style="display:none;"></div>
+            </div>
         </section>
 
 
@@ -5182,6 +5349,7 @@ X-Device-Key: &lt;YOUR_SECRET_DEVICE_KEY&gt;</pre>
     <script src="js/crop_planning.js"></script>
     <script src="js/soil_health.js"></script>
     <script src="js/market_prices.js"></script>
+    <script src="js/market_analytics.js"></script>
     <script src="js/weather_advisory.js"></script>
     <script src="js/mobile-nav.js"></script>
     <script src="js/scroll-reveal.js"></script>
