@@ -23,6 +23,11 @@ from utils.market_price_provider import (
     parse_arrival_date,
     upsert_market_records,
 )
+from utils.market_analytics_engine import (
+    compare_commodity_markets,
+    compute_history_trends_and_analytics,
+    resolve_history_date_range,
+)
 from utils.seasonal_crop_advisor import MAHARASHTRA_CROP_CATALOG
 
 market_bp = Blueprint("market", __name__, url_prefix="/api/market")
@@ -293,6 +298,370 @@ def search_market_prices():
             connection.close()
 
 
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
 @market_bp.route("/prices/<int:price_id>", methods=["GET"])
 def get_market_price_detail(price_id):
     """Retrieve a single mandi price record by ID."""
@@ -322,6 +691,370 @@ def get_market_price_detail(price_id):
     except Exception as e:
         print(f"Error retrieving market price record {price_id}: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Could not load market price record."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -422,6 +1155,370 @@ def list_market_commodities():
             connection.close()
 
 
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
 @market_bp.route("/locations", methods=["GET"])
 def list_market_locations():
     """List distinct states, districts, and markets with recorded mandi data."""
@@ -489,6 +1586,370 @@ def list_market_locations():
     except Exception as e:
         print(f"Error listing market locations: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Unable to load market locations."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
     finally:
         if cursor:
             cursor.close()
@@ -588,6 +2049,370 @@ def get_market_summary():
             connection.close()
 
 
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
 @market_bp.route("/sync", methods=["POST"])
 def sync_live_market_prices():
     """
@@ -648,6 +2473,370 @@ def sync_live_market_prices():
             connection.rollback()
         print(f"Error syncing market prices: {type(e).__name__}: {e}")
         return jsonify({"status": "error", "message": "Unable to persist synced market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+# =============================================================================
+# PHASE 2: MANDI COMPARISON, HISTORICAL TRACKING, TRENDS & ANALYTICS
+# =============================================================================
+
+@market_bp.route("/compare", methods=["GET"])
+def compare_markets_endpoint():
+    """
+    Compare latest recorded mandi prices for a selected commodity across markets.
+    Enforces compatible price units and varieties and highlights arrival-date differences.
+    """
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    commodity = request.args.get("commodity", "").strip()[:120]
+    if not commodity or commodity.lower() == "all":
+        return jsonify({
+            "status": "error",
+            "message": "commodity parameter is required to compare markets."
+        }), 400
+
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    raw_markets = request.args.get("markets", "").strip()
+    market_names = [m.strip()[:150] for m in raw_markets.split(",") if m.strip()] if raw_markets else None
+
+    raw_date = request.args.get("date", "").strip()
+    exact_date = None
+    if raw_date:
+        dt = parse_arrival_date(raw_date)
+        if not dt:
+            return jsonify({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD or DD/MM/YYYY."}), 400
+        exact_date = dt.strftime("%Y-%m-%d")
+
+    period = request.args.get("period", "all").strip()
+    raw_start = request.args.get("start_date", "").strip()
+    raw_end = request.args.get("end_date", "").strip()
+    if exact_date:
+        start_date, end_date, norm_period, period_label, range_err = None, None, "exact_date", exact_date, None
+    else:
+        start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+            period=period, raw_start=raw_start, raw_end=raw_end
+        )
+        if range_err:
+            return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        result = compare_commodity_markets(
+            cursor=cursor,
+            commodity=commodity,
+            variety=variety,
+            unit=unit,
+            state=state,
+            district=district,
+            market_names=market_names,
+            exact_date=exact_date,
+            start_date=start_date,
+            end_date=end_date,
+        )
+        last_fetched = result.get("last_fetched_at")
+        is_stale = _compute_is_stale(last_fetched) if result.get("has_data") else True
+
+        return jsonify({
+            "status": "success",
+            "period": norm_period,
+            "period_label": period_label,
+            "is_stale": is_stale,
+            **result,
+        }), 200
+    except Exception as e:
+        print(f"Error comparing markets: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to compare mandi markets right now."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+def _extract_history_filters():
+    commodity = request.args.get("commodity", "").strip()[:120] or None
+    market = request.args.get("market", "").strip()[:150] or None
+    state = request.args.get("state", "").strip()[:100] or None
+    district = request.args.get("district", "").strip()[:120] or None
+    variety = request.args.get("variety", "").strip()[:120] or None
+    unit = request.args.get("unit", "").strip()[:40] or None
+    period = request.args.get("period", "30d").strip()
+    raw_start = request.args.get("start_date", "").strip() or None
+    raw_end = request.args.get("end_date", "").strip() or None
+
+    start_date, end_date, norm_period, period_label, range_err = resolve_history_date_range(
+        period=period, raw_start=raw_start, raw_end=raw_end
+    )
+    return {
+        "commodity": commodity,
+        "market": market,
+        "state": state,
+        "district": district,
+        "variety": variety,
+        "unit": unit,
+        "start_date": start_date,
+        "end_date": end_date,
+        "period": norm_period,
+        "period_label": period_label,
+    }, range_err
+
+
+@market_bp.route("/history", methods=["GET"])
+def get_market_price_history():
+    """Retrieve paginated historical mandi price records without fabricating missing entries."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    page, page_err = _parse_int_param(request.args.get("page"), "page", 1, 1, 10000)
+    if page_err:
+        return jsonify({"status": "error", "message": page_err}), 400
+
+    per_page, per_err = _parse_int_param(request.args.get("per_page"), "per_page", 20, 1, 100)
+    if per_err:
+        return jsonify({"status": "error", "message": per_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+
+        # History table displays newest records first with clean pagination
+        all_desc = list(reversed(bundle["records_asc"]))
+        total_items = len(all_desc)
+        total_pages = max(1, (total_items + per_page - 1) // per_page) if total_items > 0 else 0
+        start_idx = (page - 1) * per_page
+        page_rows = all_desc[start_idx:start_idx + per_page]
+
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "history": page_rows,
+            "pagination": {
+                "page": page,
+                "per_page": per_page,
+                "total_items": total_items,
+                "total_pages": total_pages,
+                "has_next": page < total_pages,
+                "has_prev": page > 1 and total_pages > 0,
+            },
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if total_items > 0 else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market history: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load historical market prices."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/trends", methods=["GET"])
+def get_market_price_trends():
+    """Return chronological price trend points (min, modal, max) for chart rendering."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "trend_series": bundle["trend_series"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market trends: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load commodity price trends."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/analytics", methods=["GET"])
+def get_market_analytics_endpoint():
+    """Return factual historical price statistics (high, low, avg, latest, change vs previous)."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "start_date": flt["start_date"],
+            "end_date": flt["end_date"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "analytics": bundle["analytics"],
+            "trend_series": bundle["trend_series"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error calculating market analytics: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to calculate market price analytics."}), 500
+    finally:
+        if cursor:
+            cursor.close()
+        if connection:
+            connection.close()
+
+
+@market_bp.route("/market-summaries", methods=["GET"])
+def get_market_wise_summaries():
+    """Return market-wise aggregated summary statistics for a commodity & time window."""
+    _, err_resp = _authenticate()
+    if err_resp:
+        return err_resp
+
+    flt, range_err = _extract_history_filters()
+    if range_err:
+        return jsonify({"status": "error", "message": range_err}), 400
+
+    connection = None
+    cursor = None
+    try:
+        connection = get_db_connection()
+        cursor = connection.cursor(dictionary=True)
+
+        bundle = compute_history_trends_and_analytics(
+            cursor=cursor,
+            commodity=flt["commodity"],
+            market=flt["market"],
+            state=flt["state"],
+            district=flt["district"],
+            variety=flt["variety"],
+            unit=flt["unit"],
+            start_date=flt["start_date"],
+            end_date=flt["end_date"],
+        )
+        last_fetched = bundle.get("last_fetched_at")
+        return jsonify({
+            "status": "success",
+            "has_data": bundle["has_data"],
+            "period": flt["period"],
+            "period_label": flt["period_label"],
+            "unit_compatible": bundle["unit_compatible"],
+            "incompatibility_reason": bundle.get("incompatibility_reason"),
+            "incompatibility_message": bundle.get("incompatibility_message"),
+            "available_units": bundle["available_units"],
+            "available_varieties": bundle["available_varieties"],
+            "market_summaries": bundle["market_summaries"],
+            "sources": bundle.get("sources", []),
+            "last_fetched_at": last_fetched,
+            "is_stale": _compute_is_stale(last_fetched) if bundle["has_data"] else True,
+            "disclaimer": bundle["disclaimer"],
+        }), 200
+    except Exception as e:
+        print(f"Error loading market-wise summaries: {type(e).__name__}: {e}")
+        return jsonify({"status": "error", "message": "Unable to load market-wise summaries."}), 500
     finally:
         if cursor:
             cursor.close()
