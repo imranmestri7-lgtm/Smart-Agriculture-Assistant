@@ -558,7 +558,10 @@
 
     document.addEventListener("DOMContentLoaded", init);
     window.MarketPrices = {
-        reload: () => Promise.all([loadMarketSummary(), loadDropdownContexts(), loadMarketPrices(currentPage)]),
+        reload: async () => {
+            await Promise.all([loadMarketSummary(), loadDropdownContexts(), loadMarketPrices(currentPage)]);
+            window.dispatchEvent(new CustomEvent("marketPricesUpdated"));
+        },
         sync: triggerLiveSync
     };
 })();
