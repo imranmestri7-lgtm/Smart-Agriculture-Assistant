@@ -5,7 +5,7 @@
  * and friendly fallback to offline.html.
  */
 
-const CACHE_VERSION = 'v16';
+const CACHE_VERSION = 'v17';
 const STATIC_CACHE = `agrismart-static-${CACHE_VERSION}`;
 const PAGES_CACHE = `agrismart-pages-${CACHE_VERSION}`;
 const DATA_CACHE = `agrismart-data-${CACHE_VERSION}`;
@@ -42,6 +42,7 @@ const STATIC_ASSETS = [
     '/js/crop_planning.js',
     '/js/soil_health.js',
     '/js/market_prices.js',
+    '/js/market_analytics.js',
     '/js/weather_advisory.js',
     '/js/disease.js',
     '/js/crop.js',
